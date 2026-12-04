@@ -159,7 +159,15 @@ def main():
             print_json({"worker":response["worker"]})
         elif args.cmd=="worker" and args.action=="run":
             from .worker import run_worker
-            return 0 if run_worker(args.config,once=args.once) or not args.once else 3
+            import signal
+            stop=threading.Event()
+            handlers={}
+            def request_stop(*_):stop.set()
+            for sig in (signal.SIGINT,signal.SIGTERM):
+                handlers[sig]=signal.signal(sig,request_stop)
+            try:return 0 if run_worker(args.config,once=args.once,stop=stop) or not args.once else 3
+            finally:
+                for sig,handler in handlers.items():signal.signal(sig,handler)
         else:
             c=connection(args)
             if args.cmd=="enroll":

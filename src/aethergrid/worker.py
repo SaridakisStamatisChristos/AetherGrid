@@ -116,8 +116,10 @@ def work_loop(client,root,journal,boot,report,once,stop):
                         m=call("uploads/"+logical,base64=base64.b64encode(out.read_bytes()).decode())
                         call("complete",manifest=m)
                         completed=True
-                elif not stopping():
-                    call("fail",reason="CHILD_FAILED",transient=False)
+                elif stopping():
+                    call("fail",reason="WORKER_STOPPED",transient=True)
+                else:
+                    call("fail",reason=guard_reason or "CHILD_FAILED",transient=False)
             except (OSError,ApiError) as exc:
                 if once or isinstance(exc,ApiError) and exc.status in (401,403,409): raise
             finally:

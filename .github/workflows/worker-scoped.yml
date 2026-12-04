@@ -10,6 +10,7 @@ on:
       - 'src/aethergrid/local_lock.py'
       - 'tests/test_worker_sessions.py'
       - 'tests/test_recovery_http.py'
+      - 'tests/test_worker_loss.py'
       - 'src/aethergrid/winjob.py'
       - 'src/aethergrid/runner.py'
       - 'src/aethergrid/cli.py'
@@ -32,4 +33,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -e '.[test]'
-      - run: python -m pytest -q tests/test_runner.py tests/test_workers_e2e.py tests/test_tls_api.py tests/test_worker_sessions.py tests/test_recovery_http.py
+      - run: python -m pytest -q tests/test_runner.py tests/test_workers_e2e.py tests/test_tls_api.py tests/test_worker_sessions.py tests/test_recovery_http.py tests/test_worker_loss.py
