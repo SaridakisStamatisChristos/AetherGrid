@@ -57,3 +57,28 @@ class Client:
             if response.status>=400:raise ApiError(response.status,data.get("code","ERROR"))
             return data
         finally:conn.close()
+
+    def download(self,digest,sink):
+        """Stream a bounded result and independently validate the complete payload."""
+        import hashlib
+        from .domain import sha,ContractError
+        sha(digest)
+        conn=http.client.HTTPSConnection(self.host,self.port,timeout=self.timeout,context=self.context)
+        try:
+            conn.connect();check_peer(conn.sock,self.pin)
+            conn.request("GET","/v1/artifacts/"+digest+"/raw",headers={"Authorization":"Bearer "+self.credential})
+            response=conn.getresponse()
+            if response.status>=400:
+                raw=response.read(65536)
+                raise ApiError(response.status,json.loads(raw).get("code","ERROR"))
+            size=response.getheader("Content-Length","")
+            if not size.isdigit() or int(size)>1048576 or response.getheader("X-Content-SHA256")!=digest:
+                raise ContractError("invalid download metadata")
+            remaining=int(size);h=hashlib.sha256()
+            while remaining:
+                chunk=response.read(min(65536,remaining))
+                if not chunk:raise ContractError("truncated download")
+                sink.write(chunk);h.update(chunk);remaining-=len(chunk)
+            if h.hexdigest()!=digest:raise ContractError("download digest mismatch")
+            return int(size)
+        finally:conn.close()

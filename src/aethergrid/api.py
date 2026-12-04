@@ -76,6 +76,17 @@ class ApiServer(ThreadingHTTPServer):
         # Never dump authorization headers or attacker-controlled request data.
         pass
 
+class BoundedBody:
+    """Absolute per-transfer time budget; read1 avoids indefinite buffered reads."""
+    def __init__(self,handler,seconds=15):
+        self.handler=handler
+        self.deadline=time.monotonic()+seconds
+    def read(self,n):
+        remain=self.deadline-time.monotonic()
+        if remain<=0:raise TimeoutError("transfer deadline")
+        self.handler.connection.settimeout(min(3,remain))
+        return self.handler.rfile.read1(n)
+
 class Handler(BaseHTTPRequestHandler):
     server_version="AetherGrid"
     sys_version=""
@@ -204,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
                     size=int(lengths[0])
                     if size>1048576:raise OverflowError()
                     a,logical=raw_match.groups()
-                    result=s.stage_stream(w,a,int(generations[0]),logical,self.rfile,digests[0],size,boot=boot)
+                    result=s.stage_stream(w,a,int(generations[0]),logical,BoundedBody(self),digests[0],size,boot=boot)
                     return self.send_json(200,result)
                 body=self.body()
                 if path=="/v1/workers/me/session/close":
@@ -248,6 +259,24 @@ class Handler(BaseHTTPRequestHandler):
                 elif path=="/v1/workers": result=s.list_workers()
                 elif path=="/v1/storage": result=s.storage_status()
                 elif path=="/v1/storage/gc-plan": result=s.gc_plan()
+                elif re.fullmatch(r"/v1/artifacts/[0-9a-f]{64}/raw",path):
+                    from .cas import verify
+                    h=path.split("/")[3]
+                    with s.connection() as c:
+                        row=c.execute("SELECT size FROM refs WHERE digest=? LIMIT 1",(h,)).fetchone()
+                    if not row:raise KeyError(h)
+                    blob=verify(s.root,h,row["size"])
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/octet-stream")
+                    self.send_header("Content-Length",str(row["size"]))
+                    self.send_header("X-Content-SHA256",h)
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("X-Content-Type-Options","nosniff")
+                    self.send_header("Connection","close")
+                    self.end_headers();self.close_connection=True
+                    with blob.open("rb") as source:
+                        for chunk in iter(lambda:source.read(65536),b""):self.wfile.write(chunk)
+                    return
                 elif re.fullmatch(r"/v1/artifacts/[0-9a-f]{64}",path):
                     import base64
                     from .cas import verify

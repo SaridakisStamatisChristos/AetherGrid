@@ -177,9 +177,17 @@ def main():
             elif args.cmd=="worker":print_json(c.call("/v1/workers/"+args.worker_id+"/"+args.action,{"confirmed":True} if args.action=="reconcile" else {}))
             elif args.cmd=="scheduler":print_json(c.call("/v1/scheduler/"+args.action,{}))
             elif args.cmd=="artifact":
-                data=fetch(c,args.digest)
-                with open(args.out,"xb") as file:file.write(data)
-                print_json({"digest":args.digest,"bytes":len(data)})
+                import tempfile
+                dest=Path(args.out)
+                if dest.exists():raise FileExistsError("output exists")
+                fd,tmp=tempfile.mkstemp(prefix=".grid-download-",dir=dest.parent)
+                try:
+                    with os.fdopen(fd,"wb") as file:
+                        size=c.download(args.digest,file)
+                        file.flush();os.fsync(file.fileno())
+                    os.link(tmp,dest)
+                finally:os.unlink(tmp)
+                print_json({"digest":args.digest,"bytes":size})
             elif args.cmd=="job":
                 if args.action=="submit":print_json(c.call("/v1/jobs",validate_job(read(args.spec)),key=args.key or str(uuid.uuid4())))
                 elif args.action=="list":print_json(c.call("/v1/jobs"))

@@ -31,3 +31,16 @@ def test_actual_https_binary_upload(live):
     with pytest.raises(ApiError):w.upload(p+"/uploads/result.json",io.BytesIO(b"x"*len(raw)),1,h,len(raw))
     w.call(p+"/complete",{"generation":1,"manifest":m})
     assert op.call("/v1/jobs/"+j)["state"]=="SUCCEEDED"
+    out=io.BytesIO()
+    assert op.download(h,out)==len(raw) and out.getvalue()==raw
+    with pytest.raises(ApiError) as ex:w.download(h,io.BytesIO())
+    assert ex.value.status==403
+
+def test_enospc_before_publication(tmp_path,monkeypatch):
+    import errno,os
+    raw=b"x"*1000;h=hashlib.sha256(raw).hexdigest()
+    def fail(_):raise OSError(errno.ENOSPC,"injected fsync failure")
+    monkeypatch.setattr(os,"fsync",fail)
+    with pytest.raises(OSError):put_stream(tmp_path,io.BytesIO(raw),h,len(raw))
+    assert not path(tmp_path,h).exists()
+    assert not list(tmp_path.rglob(".stage-*"))
