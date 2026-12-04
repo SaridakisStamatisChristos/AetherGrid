@@ -1,0 +1,414 @@
+"""Coordinator-only durable state. Internal methods are not a network API."""
+from __future__ import annotations
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import time
+import uuid
+from .domain import canonical, digest, validate_job, resources, strings, name, integer, Conflict, ContractError, RESOURCES, sha
+
+TERMINAL=("SUCCEEDED","FAILED","CANCELED")
+ACTIVE=("LEASED","RUNNING","CANCEL_REQUESTED")
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS jobs(
+ id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, spec TEXT NOT NULL,
+ state TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0,
+ queued_ms INTEGER NOT NULL, retry_ms INTEGER NOT NULL DEFAULT 0,
+ reason TEXT, receipt TEXT, termination_confirmed INTEGER,
+ CHECK(generation>=0), CHECK(state IN ('BLOCKED','QUEUED','LEASED','RUNNING','RETRY_WAIT','CANCEL_REQUESTED','SUCCEEDED','FAILED','CANCELED'))
+);
+CREATE TABLE IF NOT EXISTS dependencies(
+ job TEXT REFERENCES jobs(id), dep TEXT REFERENCES jobs(id),
+ PRIMARY KEY(job,dep), CHECK(job<>dep)
+);
+CREATE TABLE IF NOT EXISTS workers(
+ id TEXT PRIMARY KEY, inventory TEXT NOT NULL, status TEXT NOT NULL,
+ heartbeat INTEGER NOT NULL, boot TEXT NOT NULL,
+ CHECK(status IN ('ACTIVE','DRAIN','QUARANTINED','REVOKED'))
+);
+CREATE TABLE IF NOT EXISTS attempts(
+ id TEXT PRIMARY KEY, job TEXT NOT NULL REFERENCES jobs(id),
+ worker TEXT NOT NULL REFERENCES workers(id), generation INTEGER NOT NULL,
+ state TEXT NOT NULL, deadline INTEGER NOT NULL, wall_deadline INTEGER NOT NULL,
+ start_ms INTEGER, reason TEXT, receipt TEXT,
+ UNIQUE(job,generation)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active ON attempts(job)
+ WHERE state IN ('OFFERED','STARTED','CANCEL_REQUESTED');
+CREATE TABLE IF NOT EXISTS reservations(
+ attempt TEXT PRIMARY KEY REFERENCES attempts(id), worker TEXT NOT NULL REFERENCES workers(id),
+ cpu_slots INTEGER NOT NULL CHECK(cpu_slots>0),memory_mib INTEGER NOT NULL CHECK(memory_mib>0),
+ scratch_mib INTEGER NOT NULL CHECK(scratch_mib>0)
+);
+CREATE INDEX IF NOT EXISTS worker_reservations ON reservations(worker);
+CREATE INDEX IF NOT EXISTS job_queue ON jobs(state,retry_ms,seq);
+CREATE INDEX IF NOT EXISTS attempt_deadlines ON attempts(state,deadline);
+CREATE TABLE IF NOT EXISTS idempotency(key TEXT PRIMARY KEY, hash TEXT NOT NULL, job TEXT NOT NULL REFERENCES jobs(id));
+CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, entity TEXT NOT NULL, details TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS blobs(digest TEXT PRIMARY KEY,size INTEGER NOT NULL CHECK(size>=0));
+CREATE TABLE IF NOT EXISTS staged(attempt TEXT REFERENCES attempts(id), name TEXT NOT NULL,digest TEXT REFERENCES blobs(digest),size INTEGER NOT NULL,PRIMARY KEY(attempt,name));
+CREATE TABLE IF NOT EXISTS refs(job TEXT REFERENCES jobs(id),name TEXT NOT NULL,digest TEXT REFERENCES blobs(digest),size INTEGER NOT NULL,PRIMARY KEY(job,name));
+CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY);
+INSERT OR IGNORE INTO schema_migrations VALUES(1);
+INSERT OR IGNORE INTO settings VALUES('paused','0');
+"""
+
+def uid():
+    return str(uuid.uuid4())
+
+def now_ms():
+    return time.monotonic_ns()//1_000_000
+
+def wall_ms():
+    return time.time_ns()//1_000_000
+
+def decoded(row):
+    return json.loads(row)
+
+class Store:
+    def __init__(self, directory, *, clock=now_ms, wall=wall_ms, lease_ms=30000, freshness_ms=15000):
+        self.root=Path(directory)
+        self.root.mkdir(parents=True,exist_ok=True)
+        self.path=self.root/"state.sqlite3"
+        self.clock=clock
+        self.wall=wall
+        self.lease_ms=integer(lease_ms,100,600000)
+        self.freshness_ms=integer(freshness_ms,100,600000)
+        self.lock=open(self.root/"coordinator.lock","a+b")
+        try:
+            if os.name=="nt":
+                import msvcrt
+                self.lock.seek(0)
+                if self.lock.read(1)==b"":
+                    self.lock.write(b"0"); self.lock.flush()
+                self.lock.seek(0)
+                msvcrt.locking(self.lock.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(self.lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+            with self.connection() as c:
+                c.execute("PRAGMA journal_mode=WAL")
+                c.executescript("BEGIN IMMEDIATE;"+SCHEMA+"COMMIT;")
+            with self.tx() as c:
+                for a in c.execute("SELECT * FROM attempts WHERE state IN ('OFFERED','STARTED','CANCEL_REQUESTED')").fetchall():
+                    self._expire(c,a,"COORDINATOR_RESTART")
+                c.execute("UPDATE workers SET status='QUARANTINED' WHERE status IN ('ACTIVE','DRAIN')")
+        except BaseException:
+            self.lock.close()
+            raise
+
+    def close(self):
+        self.lock.close()
+
+    @contextmanager
+    def connection(self):
+        c=sqlite3.connect(self.path,timeout=10,isolation_level=None)
+        c.row_factory=sqlite3.Row
+        c.execute("PRAGMA foreign_keys=ON")
+        c.execute("PRAGMA synchronous=FULL")
+        try:
+            yield c
+        finally:
+            c.close()
+
+    @contextmanager
+    def tx(self):
+        if self.lock.closed:
+            raise RuntimeError("coordinator closed")
+        with self.connection() as c:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                yield c
+                c.commit()
+            except BaseException:
+                c.rollback()
+                raise
+
+    def event(self,c,kind,entity,details):
+        c.execute("INSERT INTO events(at,kind,entity,details) VALUES(?,?,?,?)",(self.wall(),kind,entity,canonical(details).decode()))
+
+    def _insert(self,c,spec,job_id):
+        for d in spec["dependencies"]:
+            if c.execute("SELECT 1 FROM jobs WHERE id=?",(d,)).fetchone() is None:
+                raise ContractError("missing dependency")
+        seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM jobs").fetchone()[0]
+        state="BLOCKED" if spec["dependencies"] else "QUEUED"
+        c.execute("INSERT INTO jobs(id,seq,spec,state,queued_ms) VALUES(?,?,?,?,?)",(job_id,seq,canonical(spec).decode(),state,self.wall()))
+        c.executemany("INSERT INTO dependencies VALUES(?,?)",[(job_id,d) for d in spec["dependencies"]])
+        self.event(c,"SUBMIT",job_id,{"state":state})
+        self._propagate(c)
+        return job_id
+
+    def submit(self,spec,key):
+        spec=validate_job(spec)
+        name(key)
+        h=digest(spec)
+        with self.tx() as c:
+            old=c.execute("SELECT * FROM idempotency WHERE key=?",(key,)).fetchone()
+            if old:
+                if old["hash"]!=h:
+                    raise Conflict("idempotency conflict")
+                return old["job"]
+            j=self._insert(c,spec,uid())
+            c.execute("INSERT INTO idempotency VALUES(?,?,?)",(key,h,j))
+            return j
+
+    def _propagate(self,c):
+        # Dependencies form a DAG because submit references existing jobs only.
+        while True:
+            changed=False
+            for j in c.execute("SELECT id FROM jobs WHERE state='BLOCKED' ORDER BY seq").fetchall():
+                states=[x[0] for x in c.execute("SELECT jobs.state FROM dependencies JOIN jobs ON jobs.id=dependencies.dep WHERE dependencies.job=?",(j["id"],))]
+                if any(s in ("FAILED","CANCELED") for s in states):
+                    state,reason="FAILED","DEPENDENCY_FAILURE"
+                elif all(s=="SUCCEEDED" for s in states):
+                    state,reason="QUEUED",None
+                else:
+                    continue
+                c.execute("UPDATE jobs SET state=?,reason=?,queued_ms=? WHERE id=?",(state,reason,self.wall(),j["id"]))
+                self.event(c,"DEPENDENCY",j["id"],{"state":state,"reason":reason})
+                changed=True
+            if not changed:
+                break
+
+    def get(self,j):
+        with self.connection() as c:
+            row=c.execute("SELECT * FROM jobs WHERE id=?",(j,)).fetchone()
+            if not row:
+                raise KeyError(j)
+            out=dict(row)
+            out["spec"]=decoded(out["spec"])
+            out["receipt"]=decoded(out["receipt"]) if out["receipt"] else None
+            out["attempts"]=[dict(a) for a in c.execute("SELECT * FROM attempts WHERE job=? ORDER BY generation",(j,))]
+            return out
+
+    def register(self,inventory,boot):
+        # This internal entry point must be called only after verified enrollment.
+        self._inventory(inventory)
+        name(boot)
+        w=uid()
+        with self.tx() as c:
+            c.execute("INSERT INTO workers VALUES(?,?,?,?,?)",(w,canonical(inventory).decode(),"ACTIVE",self.clock(),boot))
+            self.event(c,"ENROLLED",w,{})
+        return w
+
+    def _inventory(self,i):
+        if type(i) is not dict or set(i)!={"capacity","available","os","arch","tags","profiles"}:
+            raise ContractError("invalid inventory")
+        resources(i["capacity"],capacity=True)
+        resources(i["available"],capacity=True)
+        if i["os"] not in ("windows","linux") or i["arch"] not in ("x86_64","aarch64","x86"):
+            raise ContractError("unsupported platform")
+        strings(i["tags"])
+        strings(i["profiles"],{"monte_carlo_pi:1","grid_search:1"})
+
+    def heartbeat(self,w,boot,inventory):
+        self._inventory(inventory)
+        with self.tx() as c:
+            row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()
+            if not row or row["status"]=="REVOKED" or row["boot"]!=boot:
+                raise Conflict("worker unavailable or boot not reconciled")
+            c.execute("UPDATE workers SET heartbeat=?,inventory=? WHERE id=?",(self.clock(),canonical(inventory).decode(),w))
+
+    def pause(self,paused):
+        if type(paused) is not bool:
+            raise ContractError("expected boolean")
+        with self.tx() as c:
+            c.execute("UPDATE settings SET value=? WHERE key='paused'",(str(int(paused)),))
+            self.event(c,"PAUSE","scheduler",{"paused":paused})
+
+    def _feasible(self,spec,inventory,reserved):
+        req=spec["requirements"]
+        if any(req[k] and inventory[k] not in req[k] for k in ("os","arch")):
+            return False
+        if not set(req["tags"]).issubset(inventory["tags"]):
+            return False
+        profile=spec["profile"]
+        if profile["id"]+":"+profile["version"] not in inventory["profiles"]:
+            return False
+        return all(reserved[k]+spec["resources"][k]<=inventory["capacity"][k] and spec["resources"][k]<=inventory["available"][k] for k in RESOURCES)
+
+    def claim(self,w):
+        with self.tx() as c:
+            self._reap(c)
+            row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()
+            if not row or row["status"]!="ACTIVE" or self.clock()-row["heartbeat"]>=self.freshness_ms:
+                return None
+            if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1":
+                return None
+            i=decoded(row["inventory"])
+            sums=c.execute("SELECT COALESCE(SUM(cpu_slots),0),COALESCE(SUM(memory_mib),0),COALESCE(SUM(scratch_mib),0) FROM reservations WHERE worker=?",(w,)).fetchone()
+            reserved=dict(zip(RESOURCES,sums))
+            # Bounded deterministic candidate window. Priority aging uses durable wall time.
+            jobs=c.execute("SELECT * FROM jobs WHERE state='QUEUED' OR (state='RETRY_WAIT' AND retry_ms<=?) ORDER BY seq LIMIT 512",(self.wall(),)).fetchall()
+            jobs=sorted(jobs,key=lambda j:(-(decoded(j["spec"])["priority"]+min(200,max(0,(self.wall()-j["queued_ms"])//1000))),j["seq"],j["id"]))
+            for j in jobs:
+                spec=decoded(j["spec"])
+                if not self._feasible(spec,i,reserved):
+                    continue
+                a=uid()
+                g=j["generation"]+1
+                deadline=self.clock()+self.lease_ms
+                c.execute("UPDATE jobs SET state='LEASED',generation=?,reason=NULL WHERE id=?",(g,j["id"]))
+                c.execute("INSERT INTO attempts(id,job,worker,generation,state,deadline,wall_deadline) VALUES(?,?,?,?,?,?,?)",(a,j["id"],w,g,"OFFERED",deadline,self.wall()+self.lease_ms))
+                c.execute("INSERT INTO reservations VALUES(?,?,?,?,?)",(a,w,*(spec["resources"][k] for k in RESOURCES)))
+                self.event(c,"LEASE",j["id"],{"attempt":a,"generation":g,"worker":w})
+                return {"attempt":a,"job":j["id"],"generation":g,"lease_ms":self.lease_ms,"spec":spec}
+            return None
+
+    def _owned(self,c,w,a,g,states):
+        integer(g,1,2**31-1)
+        row=c.execute("SELECT attempts.*,jobs.state AS job_state,jobs.spec,jobs.generation AS current_generation FROM attempts JOIN jobs ON jobs.id=attempts.job WHERE attempts.id=?",(a,)).fetchone()
+        if not row or row["worker"]!=w or row["generation"]!=g or row["current_generation"]!=g or row["state"] not in states or self.clock()>=row["deadline"]:
+            raise Conflict("stale or unauthorized attempt")
+        return row
+
+    def start(self,w,a,g):
+        with self.tx() as c:
+            row=self._owned(c,w,a,g,("OFFERED",))
+            c.execute("UPDATE attempts SET state='STARTED',start_ms=? WHERE id=?",(self.clock(),a))
+            c.execute("UPDATE jobs SET state='RUNNING' WHERE id=?",(row["job"],))
+            self.event(c,"START",row["job"],{"attempt":a,"generation":g})
+
+    def renew(self,w,a,g):
+        with self.tx() as c:
+            row=self._owned(c,w,a,g,("OFFERED","STARTED","CANCEL_REQUESTED"))
+            if row["state"]=="CANCEL_REQUESTED":
+                return {"cancel":True}
+            deadline=self.clock()+self.lease_ms
+            if row["start_ms"] is not None:
+                deadline=min(deadline,row["start_ms"]+decoded(row["spec"])["timeout_ms"])
+            if deadline<=self.clock():
+                return {"cancel":True}
+            c.execute("UPDATE attempts SET deadline=?,wall_deadline=? WHERE id=?",(deadline,self.wall()+deadline-self.clock(),a))
+            return {"cancel":False,"lease_ms":deadline-self.clock()}
+
+    def _release(self,c,a):
+        c.execute("DELETE FROM reservations WHERE attempt=?",(a,))
+
+    def _expire(self,c,a,reason):
+        j=c.execute("SELECT * FROM jobs WHERE id=?",(a["job"],)).fetchone()
+        spec=decoded(j["spec"])
+        if j["state"]=="CANCEL_REQUESTED":
+            state,confirmed="CANCELED",0
+        elif spec["retry_policy"]=="pure" and j["generation"]<spec["max_attempts"]:
+            state,confirmed="RETRY_WAIT",None
+        else:
+            state,confirmed="FAILED",None
+        retry=self.wall()+min(60000,1000*2**(j["generation"]-1))
+        c.execute("UPDATE attempts SET state='EXPIRED',reason=? WHERE id=?",(reason,a["id"]))
+        self._release(c,a["id"])
+        c.execute("UPDATE workers SET status='QUARANTINED' WHERE id=? AND status!='REVOKED'",(a["worker"],))
+        c.execute("UPDATE jobs SET state=?,reason=?,retry_ms=?,termination_confirmed=? WHERE id=?",(state,reason,retry,confirmed,j["id"]))
+        self.event(c,"EXPIRE",j["id"],{"attempt":a["id"],"state":state,"reason":reason})
+        self._propagate(c)
+
+    def _reap(self,c):
+        for a in c.execute("SELECT * FROM attempts WHERE state IN ('OFFERED','STARTED','CANCEL_REQUESTED') AND deadline<=?",(self.clock(),)).fetchall():
+            self._expire(c,a,"LEASE_EXPIRED")
+
+    def reap(self):
+        with self.tx() as c:
+            self._reap(c)
+
+    def cancel(self,j):
+        with self.tx() as c:
+            row=c.execute("SELECT state FROM jobs WHERE id=?",(j,)).fetchone()
+            if not row:
+                raise KeyError(j)
+            state=row["state"]
+            if state in TERMINAL:
+                raise Conflict("terminal job")
+            if state=="CANCEL_REQUESTED":
+                return state
+            if state in ACTIVE:
+                new="CANCEL_REQUESTED"
+                c.execute("UPDATE attempts SET state='CANCEL_REQUESTED' WHERE job=? AND state IN ('OFFERED','STARTED')",(j,))
+            else:
+                new="CANCELED"
+            c.execute("UPDATE jobs SET state=?,termination_confirmed=? WHERE id=?",(new,1 if new=="CANCELED" else None,j))
+            self.event(c,"CANCEL",j,{"state":new})
+            self._propagate(c)
+            return new
+
+    def canceled(self,w,a,g):
+        with self.tx() as c:
+            row=self._owned(c,w,a,g,("CANCEL_REQUESTED",))
+            c.execute("UPDATE attempts SET state='CANCELED' WHERE id=?",(a,))
+            c.execute("UPDATE jobs SET state='CANCELED',termination_confirmed=1 WHERE id=?",(row["job"],))
+            self._release(c,a)
+            self.event(c,"CANCELED",row["job"],{"attempt":a})
+            self._propagate(c)
+
+    def fail(self,w,a,g,reason,transient=False):
+        name(reason)
+        if type(transient) is not bool:
+            raise ContractError("invalid retry flag")
+        with self.tx() as c:
+            row=self._owned(c,w,a,g,("OFFERED","STARTED"))
+            spec=decoded(row["spec"])
+            state="RETRY_WAIT" if transient and spec["retry_policy"]=="pure" and g<spec["max_attempts"] else "FAILED"
+            c.execute("UPDATE attempts SET state='FAILED',reason=? WHERE id=?",(reason,a))
+            c.execute("UPDATE jobs SET state=?,reason=?,retry_ms=? WHERE id=?",(state,reason,self.wall()+min(60000,1000*2**(g-1)),row["job"]))
+            self._release(c,a)
+            self.event(c,"FAIL",row["job"],{"attempt":a,"state":state,"reason":reason})
+            self._propagate(c)
+
+    def stage(self,w,a,g,logical,data):
+        # Small bounded built-in outputs only. The CAS streaming API is a later gate.
+        from .cas import put
+        with self.connection() as c:
+            row=self._owned(c,w,a,g,("STARTED",))
+            output=decoded(row["spec"])["outputs"][0]
+            if logical!=output["name"] or not isinstance(data,bytes) or len(data)>output["max_bytes"]:
+                raise ContractError("output contract violation")
+        h,size=put(self.root,data)
+        with self.tx() as c:
+            self._owned(c,w,a,g,("STARTED",))
+            old=c.execute("SELECT digest FROM staged WHERE attempt=? AND name=?",(a,logical)).fetchone()
+            if old and old[0]!=h:
+                raise Conflict("different staged result")
+            c.execute("INSERT OR IGNORE INTO blobs VALUES(?,?)",(h,size))
+            c.execute("INSERT OR IGNORE INTO staged VALUES(?,?,?,?)",(a,logical,h,size))
+        return {"name":logical,"digest":h,"size":size}
+
+    def complete(self,w,a,g,manifest):
+        from .cas import verify
+        integer(g,1,2**31-1)
+        if type(manifest) is not dict or set(manifest)!={"name","digest","size"}:
+            raise ContractError("invalid manifest")
+        name(manifest["name"]); sha(manifest["digest"]); integer(manifest["size"],0,1048576)
+        with self.connection() as c:
+            previous=c.execute("SELECT * FROM attempts WHERE id=?",(a,)).fetchone()
+            if previous and previous["worker"]==w and previous["generation"]==g and previous["state"]=="SUCCEEDED":
+                receipt=decoded(previous["receipt"])
+                if receipt["output"]!=manifest:
+                    raise Conflict("different completion")
+                verify(self.root,manifest["digest"],manifest["size"])
+                return receipt
+            self._owned(c,w,a,g,("STARTED",))
+        verify(self.root,manifest["digest"],manifest["size"])
+        with self.tx() as c:
+            previous=c.execute("SELECT * FROM attempts WHERE id=?",(a,)).fetchone()
+            if previous and previous["worker"]==w and previous["generation"]==g and previous["state"]=="SUCCEEDED":
+                receipt=decoded(previous["receipt"])
+                if receipt["output"]!=manifest:
+                    raise Conflict("different completion")
+                return receipt
+            row=self._owned(c,w,a,g,("STARTED",))
+            staged=c.execute("SELECT name,digest,size FROM staged WHERE attempt=?",(a,)).fetchone()
+            if staged is None or dict(staged)!=manifest:
+                raise Conflict("output not staged")
+            receipt={"job":row["job"],"attempt":a,"generation":g,"spec_hash":digest(decoded(row["spec"])),"output":manifest}
+            raw=canonical(receipt).decode()
+            c.execute("INSERT INTO refs VALUES(?,?,?,?)",(row["job"],manifest["name"],manifest["digest"],manifest["size"]))
+            c.execute("UPDATE attempts SET state='SUCCEEDED',receipt=? WHERE id=?",(raw,a))
+            c.execute("UPDATE jobs SET state='SUCCEEDED',receipt=? WHERE id=?",(raw,row["job"]))
+            self._release(c,a)
+            self.event(c,"COMPLETE",row["job"],{"attempt":a,"generation":g})
+            self._propagate(c)
+            return receipt
