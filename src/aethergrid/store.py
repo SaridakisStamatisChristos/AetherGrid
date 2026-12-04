@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+import threading
 import uuid
 from .domain import canonical, digest, validate_job, resources, strings, name, integer, Conflict, ContractError, RESOURCES, sha
 
@@ -72,7 +73,7 @@ def decoded(row):
     return json.loads(row)
 
 class Store:
-    def __init__(self, directory, *, clock=now_ms, wall=wall_ms, lease_ms=30000, freshness_ms=15000):
+    def __init__(self, directory, *, clock=now_ms, wall=wall_ms, lease_ms=30000, freshness_ms=15000, storage_quota_bytes=2**30, max_pending_jobs=10000):
         self.root=Path(directory)
         self.root.mkdir(parents=True,exist_ok=True)
         self.path=self.root/"state.sqlite3"
@@ -80,6 +81,9 @@ class Store:
         self.wall=wall
         self.lease_ms=integer(lease_ms,100,600000)
         self.freshness_ms=integer(freshness_ms,100,600000)
+        self.storage_quota_bytes=integer(storage_quota_bytes,1048576,2**50)
+        self.max_pending_jobs=integer(max_pending_jobs,1,1000000)
+        self.blob_lock=threading.RLock()
         self.lock=open(self.root/"coordinator.lock","a+b")
         try:
             if os.name=="nt":
@@ -136,6 +140,8 @@ class Store:
         c.execute("INSERT INTO events(at,kind,entity,details) VALUES(?,?,?,?)",(self.wall(),kind,entity,canonical(details).decode()))
 
     def _insert(self,c,spec,job_id):
+        if c.execute("SELECT COUNT(*) FROM jobs WHERE state NOT IN ('SUCCEEDED','FAILED','CANCELED')").fetchone()[0]>=self.max_pending_jobs:
+            raise OverflowError('pending job quota')
         for d in spec["dependencies"]:
             if c.execute("SELECT 1 FROM jobs WHERE id=?",(d,)).fetchone() is None:
                 raise ContractError("missing dependency")
@@ -318,6 +324,7 @@ class Store:
     def open_session(self,w,boot,inventory):
         """A new process can take ownership only after a clean close or explicit reconciliation."""
         name(boot)
+        if boot=="idle":raise ContractError("reserved boot identifier")
         self._inventory(inventory)
         with self.tx() as c:
             self._reap(c)
@@ -521,22 +528,33 @@ class Store:
         return {"checked":len(refs),"failures":failures,"ready":not failures}
 
     def stage(self,w,a,g,logical,data,*,boot=None):
-        # Small bounded built-in outputs only. The CAS streaming API is a later gate.
-        from .cas import put
-        with self.connection() as c:
-            row=self._owned(c,w,a,g,("STARTED",),boot)
-            output=decoded(row["spec"])["outputs"][0]
-            if logical!=output["name"] or not isinstance(data,bytes) or len(data)>output["max_bytes"]:
-                raise ContractError("output contract violation")
-        h,size=put(self.root,data)
-        with self.tx() as c:
-            self._owned(c,w,a,g,("STARTED",),boot)
-            old=c.execute("SELECT digest FROM staged WHERE attempt=? AND name=?",(a,logical)).fetchone()
-            if old and old[0]!=h:
-                raise Conflict("different staged result")
-            c.execute("INSERT OR IGNORE INTO blobs VALUES(?,?)",(h,size))
-            c.execute("INSERT OR IGNORE INTO staged VALUES(?,?,?,?)",(a,logical,h,size))
-        return {"name":logical,"digest":h,"size":size}
+        """Bound physical blob storage, including unreferenced finalizations.
+        Serialize filesystem writes; never hold a DB write transaction during IO.
+        """
+        from .cas import put,path,usage
+        with self.blob_lock:
+            with self.connection() as c:
+                row=self._owned(c,w,a,g,("STARTED",),boot)
+                output=decoded(row["spec"])["outputs"][0]
+                if logical!=output["name"] or not isinstance(data,bytes) or len(data)>output["max_bytes"]:
+                    raise ContractError("output contract violation")
+                h=hashlib.sha256(data).hexdigest()
+                old=c.execute("SELECT digest FROM staged WHERE attempt=? AND name=?",(a,logical)).fetchone()
+                if old and old[0]!=h:
+                    raise Conflict("different staged result")
+            if not path(self.root,h).exists() and usage(self.root)+len(data)>self.storage_quota_bytes:
+                raise OverflowError("blob storage quota")
+            h,size=put(self.root,data)
+            with self.tx() as c:
+                self._owned(c,w,a,g,("STARTED",),boot)
+                c.execute("INSERT OR IGNORE INTO blobs VALUES(?,?)",(h,size))
+                c.execute("INSERT OR IGNORE INTO staged VALUES(?,?,?,?)",(a,logical,h,size))
+            return {"name":logical,"digest":h,"size":size}
+
+    def storage_status(self):
+        from .cas import usage
+        with self.blob_lock:
+            return {"bytes":usage(self.root),"quota_bytes":self.storage_quota_bytes}
 
     def complete(self,w,a,g,manifest,*,boot=None):
         from .cas import verify

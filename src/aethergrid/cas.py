@@ -57,3 +57,14 @@ def put(root,data):
     finally:
         os.unlink(tmp)
     return h,len(data)
+
+def usage(root):
+    """Count all regular CAS files, including unreferenced and temporary bytes."""
+    from pathlib import Path
+    base=Path(root)/"blobs"
+    total=0
+    if not base.exists():return 0
+    for p in base.rglob("*"):
+        if p.is_symlink():raise OSError("symlink in CAS")
+        if p.is_file():total+=p.stat().st_size
+    return total
