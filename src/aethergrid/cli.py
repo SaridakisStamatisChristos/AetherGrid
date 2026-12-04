@@ -117,7 +117,8 @@ def main():
                 if root.exists() and any(root.iterdir()):
                     raise ValueError("init requires an empty data directory")
                 root.mkdir(parents=True,exist_ok=True)
-                if os.name!="nt":root.chmod(0o700)
+                from .private_files import private
+                private(root,directory=True)
                 pin=create_pki(root/"pki",args.host)
                 store=Store(root)
                 try: print_json({"operator_credential":Auth(store).initialize(),"fingerprint":pin,"ca":str(root/"pki"/"ca.pem")})

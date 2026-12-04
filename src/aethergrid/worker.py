@@ -14,11 +14,7 @@ from .hardware import inventory
 from .runner import launch,Guard
 from .profiles import installed_profiles
 
-def private_write(path,data):
-    with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"wb") as file:
-        file.write(data)
-        file.flush()
-        os.fsync(file.fileno())
+from .private_files import write_private as private_write,require_private
 
 def run_worker(config_path,*,once=False,stop=None):
     config_path=Path(config_path).resolve()
@@ -26,12 +22,11 @@ def run_worker(config_path,*,once=False,stop=None):
         return _run_worker(config_path,once=once,stop=stop)
 
 def _run_worker(config_path,*,once=False,stop=None):
+    require_private(config_path)
     cfg=json.loads(config_path.read_bytes())
     root=config_path.parent
     journal=root/"active-attempt.json"
     if journal.exists(): raise RuntimeError("unreconciled local attempt; confirm termination before manual recovery")
-    if os.name!="nt" and config_path.stat().st_mode & 0o077:
-        raise RuntimeError("worker config permissions must be private")
     client=Client(cfg["host"],cfg["port"],cfg["ca"],cfg["pin"],cfg["credential"],timeout=2)
     caps=cfg["caps"]
     def report(): return inventory(root,**caps)

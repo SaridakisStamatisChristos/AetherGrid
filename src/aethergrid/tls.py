@@ -11,11 +11,7 @@ from cryptography.hazmat.primitives import hashes,serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID
 
-def _private(path,data):
-    with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"wb") as file:
-        file.write(data)
-        file.flush()
-        os.fsync(file.fileno())
+from .private_files import write_private as _private,require_private
 
 def fingerprint(cert):
     return x509.load_pem_x509_certificate(Path(cert).read_bytes()).fingerprint(hashes.SHA256()).hex()
@@ -52,6 +48,7 @@ def server_context(root):
     root=Path(root)
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+    require_private(root/"server-key.pem")
     ctx.load_cert_chain(root/"server.pem",root/"server-key.pem")
     return ctx
 
