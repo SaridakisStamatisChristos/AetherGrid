@@ -213,6 +213,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not result["ready"]:return self.send_json(503,{"code":"INTEGRITY_FAILURE","message":"referenced artifact missing or corrupt","details":result})
                 elif path=="/v1/workers": result=s.list_workers()
                 elif path=="/v1/storage": result=s.storage_status()
+                elif path=="/v1/storage/gc-plan": result=s.gc_plan()
                 elif re.fullmatch(r"/v1/artifacts/[0-9a-f]{64}",path):
                     import base64
                     from .cas import verify

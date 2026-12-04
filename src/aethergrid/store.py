@@ -553,6 +553,17 @@ class Store:
                 c.execute("INSERT OR IGNORE INTO staged VALUES(?,?,?,?)",(a,logical,h,size))
             return {"name":logical,"digest":h,"size":size}
 
+    def gc_plan(self,grace_seconds=86400):
+        """Read-only GC preview; retains accepted and live staged artifacts.
+        No deletion is authorized by this operation.
+        """
+        integer(grace_seconds,3600,30*86400)
+        from .cas import candidates
+        with self.blob_lock:
+            with self.connection() as c:
+                protected={row[0] for row in c.execute("SELECT digest FROM refs UNION SELECT staged.digest FROM staged JOIN attempts ON attempts.id=staged.attempt WHERE attempts.state IN ('OFFERED','STARTED','CANCEL_REQUESTED')")}
+            return candidates(self.root,protected,self.wall()/1000-grace_seconds)
+
     def storage_status(self):
         from .cas import usage
         with self.blob_lock:

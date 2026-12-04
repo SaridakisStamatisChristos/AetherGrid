@@ -55,3 +55,16 @@ Restore replaces trust and revokes old workers. Store backup directories private
 On coordinator restart, prior leases are fenced and workers quarantined. Worker boot/session reconciliation is not yet complete; revoke the old identity and explicitly pair a fresh worker directory after confirming no old process is active. Never delete an active-attempt journal before independently verifying termination. Windows credential ACL hardening, process-grandchild/kill fault tests and network partition verification are outstanding.
 
 LAN test plan after acceptance: install identical pinned package on authorized machines, initialize with selected private IPv4 SAN, start with --listen-lan --host ADDRESS, transfer the CA out of band and verify the server fingerprint, permit only the chosen private subnet via operator-managed firewall, pair separately, compare one/two-worker results, interrupt one worker, check fencing and recovery, restore a verified backup. No automatic firewall changes or network scanning.
+
+## Session recovery and quotas (Closure I)
+
+Each worker process now generates a fresh boot identity. The coordinator refuses another process using the same installed credential until clean session close or operator reconciliation. On an uncertain shutdown, stop the old worker and verify its owned children have terminated. Quarantine the identity if not already quarantined, then explicitly attest termination:
+
+```sh
+aethergrid worker quarantine WORKER_ID --ca grid-data/pki/ca.pem --fingerprint PIN
+aethergrid worker reconcile WORKER_ID --confirm-terminated --ca grid-data/pki/ca.pem --fingerprint PIN
+```
+
+A stale local active-attempt journal still requires operator inspection and manual removal only after confirmed termination. This is conservative manual recovery, not autonomous orphan-process recovery. A malicious credential holder is not a trusted worker; revoke compromised credentials rather than reconcile them.
+
+Coordinator serve options: --storage-quota-bytes (default 1073741824) and --max-pending-jobs (default 10000). Storage quota covers CAS file bytes including orphans; SQLite, logs and other directories are not covered. Pending queue capacity excludes terminal records. GET /v1/storage and GET /v1/storage/gc-plan are operator-only; the latter is a read-only preview retaining accepted and active staged artifacts. No destructive GC operation is enabled.

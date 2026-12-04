@@ -68,3 +68,22 @@ def usage(root):
         if p.is_symlink():raise OSError("symlink in CAS")
         if p.is_file():total+=p.stat().st_size
     return total
+
+def candidates(root,protected,cutoff):
+    """Report only canonical, old, unreferenced blob files; no filesystem mutation."""
+    import re
+    from pathlib import Path
+    base=Path(root)/"blobs"/"sha256"
+    files=[]
+    if base.is_symlink():raise OSError("symlink in CAS")
+    if base.exists():
+        for prefix in sorted(base.iterdir()):
+            if prefix.is_symlink():raise OSError("symlink in CAS")
+            if not prefix.is_dir() or not re.fullmatch(r"[a-f0-9]{2}",prefix.name):continue
+            for p in sorted(prefix.iterdir()):
+                if p.is_symlink():raise OSError("symlink in CAS")
+                if not p.is_file() or not re.fullmatch(r"[a-f0-9]{64}",p.name) or p.name[:2]!=prefix.name:continue
+                st=p.stat()
+                if p.name not in protected and st.st_mtime<=cutoff:
+                    files.append({"digest":p.name,"size":st.st_size})
+    return {"dry_run":True,"candidates":files[:200],"candidate_count":len(files),"candidate_bytes":sum(x["size"] for x in files),"truncated":len(files)>200}
