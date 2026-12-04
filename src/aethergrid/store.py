@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS idempotency(key TEXT PRIMARY KEY, hash TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, entity TEXT NOT NULL, details TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS workflows(id TEXT PRIMARY KEY,hash TEXT NOT NULL,plan TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS experiments(id TEXT PRIMARY KEY,manifest TEXT NOT NULL,workflow TEXT UNIQUE NOT NULL REFERENCES workflows(id));
 CREATE TABLE IF NOT EXISTS workflow_keys(key TEXT PRIMARY KEY,id TEXT NOT NULL REFERENCES workflows(id));
 CREATE TABLE IF NOT EXISTS blobs(digest TEXT PRIMARY KEY,size INTEGER NOT NULL CHECK(size>=0));
 CREATE TABLE IF NOT EXISTS staged(attempt TEXT REFERENCES attempts(id), name TEXT NOT NULL,digest TEXT REFERENCES blobs(digest),size INTEGER NOT NULL,PRIMARY KEY(attempt,name));
@@ -189,7 +190,7 @@ class Store:
             else:inputs.append(item)
         return {**spec,"inputs":inputs,"dependencies":[ids[n] for n in after]}
 
-    def workflow(self, nodes, key):
+    def workflow(self, nodes, key,*,experiment=None):
         """Atomic graph submission. Local node names refer to each other."""
         name(key)
         if type(nodes) is not list or not 1<=len(nodes)<=256:
@@ -224,6 +225,8 @@ class Store:
             if old:
                 if old["hash"]!=h:
                     raise Conflict("workflow idempotency conflict")
+                if experiment is not None and not c.execute("SELECT 1 FROM experiments WHERE id=? AND workflow=?",(experiment["id"],old["id"])).fetchone():
+                    raise Conflict("experiment identity conflict")
                 return {"id":old["id"],"jobs":decoded(old["plan"])}
             ids={label:uid() for label in order}
             for label in order:
@@ -232,8 +235,35 @@ class Store:
             wid=uid()
             c.execute("INSERT INTO workflows VALUES(?,?,?)",(wid,h,canonical(ids).decode()))
             c.execute("INSERT INTO workflow_keys VALUES(?,?)",(key,wid))
+            if experiment is not None:
+                c.execute("INSERT INTO experiments VALUES(?,?,?)",(experiment["id"],canonical(experiment).decode(),wid))
             self.event(c,"WORKFLOW",wid,{"jobs":ids})
             return {"id":wid,"jobs":ids}
+
+    def submit_experiment(self,spec):
+        from .experiments import plan_pi
+        manifest,nodes=plan_pi(spec)
+        # One canonical key per experiment; replay reuses already accepted shards.
+        wf=self.workflow(nodes,"experiment-"+manifest["id"],experiment=manifest)
+        return self.get_experiment(manifest["id"])
+
+    def get_experiment(self,identity):
+        sha(identity)
+        with self.connection() as c:
+            row=c.execute("SELECT experiments.manifest,workflows.id,workflows.plan FROM experiments JOIN workflows ON experiments.workflow=workflows.id WHERE experiments.id=?",(identity,)).fetchone()
+            if row is None:raise KeyError(identity)
+            manifest=decoded(row["manifest"]);jobs=decoded(row["plan"])
+            states={}
+            for label,j in jobs.items():
+                rec=c.execute("SELECT state,receipt,reason FROM jobs WHERE id=?",(j,)).fetchone()
+                states[label]={"id":j,"state":rec["state"],"reason":rec["reason"],"receipt":decoded(rec["receipt"]) if rec["receipt"] else None}
+            return {"manifest":manifest,"workflow":row["id"],"jobs":states,"state":states["reduce"]["state"]}
+
+    def list_experiments(self,limit=100):
+        integer(limit,1,200)
+        with self.connection() as c:
+            ids=[row[0] for row in c.execute("SELECT id FROM experiments ORDER BY rowid DESC LIMIT ?",(limit,))]
+        return [self.get_experiment(i) for i in ids]
 
     def list_jobs(self,after=0,limit=100):
         integer(after,0,2**63-1)

@@ -82,10 +82,13 @@ def main():
         if action=="wait":p.add_argument("--timeout",type=float,default=120)
     sched=cmd.add_parser("scheduler").add_subparsers(dest="action",required=True)
     for action in ("pause","resume"):net(sched.add_parser(action))
-    p=cmd.add_parser("artifact").add_subparsers(dest="action",required=True).add_parser("fetch")
-    net(p);p.add_argument("digest");p.add_argument("--out",required=True)
-    p=cmd.add_parser("experiment").add_subparsers(dest="action",required=True).add_parser("run")
-    net(p);p.add_argument("spec");p.add_argument("--timeout",type=float,default=120);p.add_argument("--key",default=None)
+    artifact=cmd.add_parser("artifact").add_subparsers(dest="action",required=True)
+    p=artifact.add_parser("fetch");net(p);p.add_argument("digest");p.add_argument("--out",required=True)
+    p=artifact.add_parser("import");net(p);p.add_argument("file")
+    ex=cmd.add_parser("experiment").add_subparsers(dest="action",required=True)
+    p=ex.add_parser("run");net(p);p.add_argument("spec");p.add_argument("--timeout",type=float,default=120);p.add_argument("--key",default=None);p.add_argument("--csv")
+    p=ex.add_parser("status");net(p);p.add_argument("identity")
+    p=ex.add_parser("list");net(p)
     bk=cmd.add_parser("backup").add_subparsers(dest="action",required=True)
     p=bk.add_parser("create");p.add_argument("--data-dir",required=True);p.add_argument("--out",required=True)
     p=bk.add_parser("verify");p.add_argument("source")
@@ -178,6 +181,11 @@ def main():
             elif args.cmd=="worker":print_json(c.call("/v1/workers/"+args.worker_id+"/"+args.action,{"confirmed":True} if args.action=="reconcile" else {}))
             elif args.cmd=="scheduler":print_json(c.call("/v1/scheduler/"+args.action,{}))
             elif args.cmd=="artifact":
+                if args.action=="import":
+                    with open(args.file,"rb") as source:
+                        h=hashlib.file_digest(source,"sha256").hexdigest();source.seek(0)
+                        print_json(c.upload("/v1/inputs",source,None,h,os.fstat(source.fileno()).st_size))
+                    return 0
                 import tempfile
                 dest=Path(args.out)
                 if dest.exists():raise FileExistsError("output exists")
@@ -203,25 +211,23 @@ def main():
                         time.sleep(.2)
                     raise TimeoutError("wait timed out")
             elif args.cmd=="experiment":
-                from .domain import job
-                spec=read(args.spec)
-                if set(spec)!={"seed","count","shard_size"}:raise ValueError("invalid experiment spec")
-                seed=integer(spec["seed"],0,2**64-1)
-                plan=partition(spec["count"],spec["shard_size"])
-                if len(plan)>128:raise ValueError("experiment exceeds 128 shard limit")
-                nodes=[{"name":f"shard-{i}","spec":job(parameters={"seed":seed,"start":a,"count":b-a}),"after":[]} for i,(a,b) in enumerate(plan)]
-                wf=c.call("/v1/workflows",{"nodes":nodes},key=args.key or str(uuid.uuid4()))
-                print("workflow "+wf["id"],file=sys.stderr)
+                if args.action=="list":print_json(c.call("/v1/experiments"));return 0
+                if args.action=="status":print_json(c.call("/v1/experiments/"+args.identity));return 0
+                ex=c.call("/v1/experiments",read(args.spec))
+                identity=ex["manifest"]["id"]
+                print("experiment "+identity,file=sys.stderr)
                 until=time.monotonic()+args.timeout
-                results={}
                 while time.monotonic()<until:
-                    for key,j in wf["jobs"].items():
-                        if key in results:continue
-                        rec=c.call("/v1/jobs/"+j)
-                        if rec["state"] in ("FAILED","CANCELED"):raise RuntimeError("shard failed: "+j)
-                        if rec["state"]=="SUCCEEDED":results[key]=json.loads(fetch(c,rec["receipt"]["output"]["digest"]))
-                    if len(results)==len(plan):
-                        print_json({"workflow":wf["id"],"plan":plan,"result":reduce_pi(seed,spec["count"],plan,results.values())});return 0
+                    ex=c.call("/v1/experiments/"+identity)
+                    if ex["state"] in ("FAILED","CANCELED"):raise RuntimeError("experiment failed: "+identity)
+                    if ex["state"]=="SUCCEEDED":
+                        h=ex["jobs"]["reduce"]["receipt"]["output"]["digest"]
+                        result=json.loads(fetch(c,h))
+                        if args.csv:
+                            import csv
+                            with open(args.csv,"x",newline="",encoding="utf-8") as file:
+                                writer=csv.DictWriter(file,fieldnames=list(result));writer.writeheader();writer.writerow(result)
+                        print_json({"experiment":ex,"result":result});return 0
                     time.sleep(.2)
                 raise TimeoutError("experiment timed out; workflow remains durable")
         return 0

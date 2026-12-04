@@ -281,6 +281,8 @@ class Handler(BaseHTTPRequestHandler):
                     result=s.scrub()
                     if not result["ready"]:return self.send_json(503,{"code":"INTEGRITY_FAILURE","message":"referenced artifact missing or corrupt","details":result})
                 elif path=="/v1/workers": result=s.list_workers()
+                elif path=="/v1/experiments": result=s.list_experiments()
+                elif re.fullmatch(r"/v1/experiments/[0-9a-f]{64}",path):result=s.get_experiment(path.rsplit("/",1)[1])
                 elif path=="/v1/storage": result=s.storage_status()
                 elif path=="/v1/storage/gc-plan": result=s.gc_plan()
                 elif re.fullmatch(r"/v1/artifacts/[0-9a-f]{64}/raw",path):
@@ -324,9 +326,13 @@ class Handler(BaseHTTPRequestHandler):
                 result={"token":auth.pairing(body["ttl_ms"])}
             elif path=="/v1/jobs":
                 result={"job":s.submit(body,self.headers.get("Idempotency-Key",""))}
+            elif path=="/v1/experiments":
+                result=s.submit_experiment(body)
             elif path=="/v1/workflows":
                 fields(body,("nodes",))
-                result=s.workflow(body["nodes"],self.headers.get("Idempotency-Key",""))
+                key=self.headers.get("Idempotency-Key","")
+                if key.startswith("experiment-"):raise ContractError("reserved experiment key")
+                result=s.workflow(body["nodes"],key)
             elif path in ("/v1/scheduler/pause","/v1/scheduler/resume"):
                 fields(body,())
                 s.pause(path.endswith("pause")); result={"ok":True}
