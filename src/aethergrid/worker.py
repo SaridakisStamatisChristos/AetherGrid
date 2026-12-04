@@ -75,6 +75,7 @@ def run_worker(config_path,*,once=False,stop=None):
                             if reply["cancel"]:
                                 canceled=True; break
                             if not guard.extend(sent+reply["lease_ms"]/1000): break
+                            deadline=sent+reply["lease_ms"]/1000
                             heartbeat()
                         except (OSError,ApiError):
                             # Independent watchdog remains authoritative during network failure.

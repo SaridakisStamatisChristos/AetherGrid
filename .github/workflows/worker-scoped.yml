@@ -1,0 +1,29 @@
+name: Scoped worker portability
+on:
+  push:
+    branches: ['feature/**']
+    paths:
+      - 'src/aethergrid/worker.py'
+      - 'src/aethergrid/winjob.py'
+      - 'src/aethergrid/runner.py'
+      - 'src/aethergrid/cli.py'
+      - 'src/aethergrid/child.py'
+      - 'src/aethergrid/hardware.py'
+      - 'tests/test_runner.py'
+      - 'tests/test_workers_e2e.py'
+      - '.github/workflows/worker-scoped.yml'
+  workflow_dispatch:
+jobs:
+  worker:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -e '.[test]'
+      - run: python -m pytest -q tests/test_runner.py tests/test_workers_e2e.py tests/test_tls_api.py

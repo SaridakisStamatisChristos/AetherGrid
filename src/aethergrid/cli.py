@@ -1,11 +1,45 @@
+"""Operator and worker CLI; never accept credentials as command arguments."""
 import argparse
+import base64
+import getpass
+import hashlib
 import json
 import os
+from pathlib import Path
 import platform
 import shutil
 import sys
-from .domain import validate_job
-from .science import execute
+import threading
+import time
+import uuid
+from urllib.parse import urlsplit
+from .domain import validate_job,sha,canonical,integer
+from .science import execute,partition,reduce_pi
+
+def connection(args):
+    from .client import Client
+    token=os.environ.get("AETHERGRID_TOKEN") or getpass.getpass("Operator credential: ")
+    return Client(args.host,args.port,args.ca,args.fingerprint,token)
+
+def net(p):
+    p.add_argument("--host",default="127.0.0.1")
+    p.add_argument("--port",type=int,default=8745)
+    p.add_argument("--ca",required=True)
+    p.add_argument("--fingerprint",required=True)
+
+def print_json(obj):
+    print(json.dumps(obj,indent=2,sort_keys=True,allow_nan=False))
+
+def read(path):
+    return json.loads(Path(path).read_bytes())
+
+def fetch(client,digest):
+    sha(digest)
+    record=client.call("/v1/artifacts/"+digest)
+    data=base64.b64decode(record["base64"],validate=True)
+    if len(data)!=record["size"] or record["digest"]!=digest or hashlib.sha256(data).hexdigest()!=digest:
+        raise ValueError("artifact integrity failure")
+    return data
 
 def main():
     parser=argparse.ArgumentParser(prog="aethergrid")
@@ -13,18 +47,151 @@ def main():
     cmd.add_parser("doctor")
     local=cmd.add_parser("compute-local")
     local.add_argument("spec")
+    co=cmd.add_parser("coordinator").add_subparsers(dest="action",required=True)
+    init=co.add_parser("init")
+    init.add_argument("--data-dir",required=True)
+    init.add_argument("--host",default="127.0.0.1")
+    serve=co.add_parser("serve")
+    serve.add_argument("--data-dir",required=True)
+    serve.add_argument("--host",default="127.0.0.1")
+    serve.add_argument("--port",type=int,default=8745)
+    serve.add_argument("--listen-lan",action="store_true")
+    enroll=cmd.add_parser("enroll").add_subparsers(dest="action",required=True).add_parser("create")
+    net(enroll);enroll.add_argument("--ttl",default="10m")
+    worker=cmd.add_parser("worker").add_subparsers(dest="action",required=True)
+    pair=worker.add_parser("pair")
+    pair.add_argument("--url",required=True)
+    pair.add_argument("--fingerprint",required=True)
+    pair.add_argument("--ca",required=True)
+    pair.add_argument("--config",default="worker-data/worker.json")
+    for flag in ("cpu-slots","memory-mib","scratch-mib"): pair.add_argument("--"+flag,type=int)
+    run=worker.add_parser("run")
+    run.add_argument("--config",default="worker-data/worker.json")
+    run.add_argument("--once",action="store_true")
+    for action in ("drain","resume","revoke"):
+        p=worker.add_parser(action);net(p);p.add_argument("worker_id")
+    workers=cmd.add_parser("workers").add_subparsers(dest="action",required=True).add_parser("list");net(workers)
+    jobs=cmd.add_parser("job").add_subparsers(dest="action",required=True)
+    p=jobs.add_parser("submit");net(p);p.add_argument("spec");p.add_argument("--key",default=None)
+    p=jobs.add_parser("list");net(p)
+    for action in ("status","cancel","wait"):
+        p=jobs.add_parser(action);net(p);p.add_argument("job_id")
+        if action=="wait":p.add_argument("--timeout",type=float,default=120)
+    sched=cmd.add_parser("scheduler").add_subparsers(dest="action",required=True)
+    for action in ("pause","resume"):net(sched.add_parser(action))
+    p=cmd.add_parser("artifact").add_subparsers(dest="action",required=True).add_parser("fetch")
+    net(p);p.add_argument("digest");p.add_argument("--out",required=True)
+    p=cmd.add_parser("experiment").add_subparsers(dest="action",required=True).add_parser("run")
+    net(p);p.add_argument("spec");p.add_argument("--timeout",type=float,default=120);p.add_argument("--key",default=None)
     args=parser.parse_args()
-    if args.cmd=="doctor":
-        print(json.dumps({"python":platform.python_version(),"os":platform.system(),"arch":platform.machine(),
-            "logical_cpu":os.cpu_count(),"ffmpeg":shutil.which("ffmpeg"),"gpu":None},indent=2))
-    else:
-        try:
-            with open(args.spec,encoding="utf-8") as file:
-                spec=validate_job(json.load(file))
-            print(json.dumps(execute(spec),sort_keys=True))
-        except (ValueError,OSError) as exc:
-            print(str(exc),file=sys.stderr)
-            return 2
-    return 0
-if __name__=="__main__":
-    raise SystemExit(main())
+    try:
+        if args.cmd=="doctor":
+            from .hardware import inventory,sensors
+            print_json({"python":platform.python_version(),"ffmpeg":shutil.which("ffmpeg"),"inventory":inventory(Path.cwd()),"sensors":sensors(Path.cwd())})
+        elif args.cmd=="compute-local":
+            print_json(execute(validate_job(read(args.spec))))
+        elif args.cmd=="coordinator":
+            from .store import Store
+            from .auth import Auth
+            from .tls import create_pki,fingerprint
+            from .api import ApiServer
+            root=Path(args.data_dir)
+            if args.action=="init":
+                if root.exists() and any(root.iterdir()):
+                    raise ValueError("init requires an empty data directory")
+                root.mkdir(parents=True,exist_ok=True)
+                if os.name!="nt":root.chmod(0o700)
+                pin=create_pki(root/"pki",args.host)
+                store=Store(root)
+                try: print_json({"operator_credential":Auth(store).initialize(),"fingerprint":pin,"ca":str(root/"pki"/"ca.pem")})
+                finally:store.close()
+            else:
+                if not (root/"state.sqlite3").is_file():raise ValueError("initialize coordinator first")
+                store=Store(root)
+                try:
+                    server=ApiServer((args.host,args.port),store,root/"pki",listen_lan=args.listen_lan)
+                    stop=threading.Event()
+                    def reap():
+                        while not stop.wait(.5):store.reap()
+                    thread=threading.Thread(target=reap);thread.start()
+                    try:
+                        print_json({"endpoint":f"https://{args.host}:{server.server_port}","fingerprint":fingerprint(root/"pki"/"server.pem")})
+                        server.serve_forever()
+                    except KeyboardInterrupt: pass
+                    finally:
+                        stop.set();thread.join();server.server_close()
+                finally:store.close()
+        elif args.cmd=="worker" and args.action=="pair":
+            from .client import Client
+            from .hardware import inventory
+            from .worker import private_write
+            url=urlsplit(args.url)
+            if url.scheme!="https" or not url.hostname or url.path not in ("","/") or url.query or url.fragment or url.username or url.password:
+                raise ValueError("verified HTTPS endpoint required")
+            root=Path(args.config).resolve().parent
+            root.mkdir(parents=True,exist_ok=True)
+            if os.name!="nt":root.chmod(0o700)
+            if Path(args.config).exists():raise ValueError("worker already paired")
+            caps={k:getattr(args,k) for k in ("cpu_slots","memory_mib","scratch_mib")}
+            boot=str(uuid.uuid4())
+            ca=str(Path(args.ca).resolve())
+            pair=getpass.getpass("One-time pairing credential: ")
+            c=Client(url.hostname,url.port or 443,ca,args.fingerprint,pair)
+            response=c.call("/v1/workers/enroll",{"inventory":inventory(root,**caps),"boot":boot})
+            private_write(Path(args.config),canonical({"host":url.hostname,"port":url.port or 443,"ca":ca,"pin":args.fingerprint,"credential":response["credential"],"boot":boot,"worker":response["worker"],"caps":caps}))
+            print_json({"worker":response["worker"]})
+        elif args.cmd=="worker" and args.action=="run":
+            from .worker import run_worker
+            return 0 if run_worker(args.config,once=args.once) or not args.once else 3
+        else:
+            c=connection(args)
+            if args.cmd=="enroll":
+                if not args.ttl.endswith("m"):raise ValueError("TTL must be minutes, e.g. 10m")
+                print_json(c.call("/v1/enrollments",{"ttl_ms":int(args.ttl[:-1])*60000}))
+            elif args.cmd=="workers": print_json(c.call("/v1/workers"))
+            elif args.cmd=="worker":print_json(c.call("/v1/workers/"+args.worker_id+"/"+args.action,{}))
+            elif args.cmd=="scheduler":print_json(c.call("/v1/scheduler/"+args.action,{}))
+            elif args.cmd=="artifact":
+                data=fetch(c,args.digest)
+                with open(args.out,"xb") as file:file.write(data)
+                print_json({"digest":args.digest,"bytes":len(data)})
+            elif args.cmd=="job":
+                if args.action=="submit":print_json(c.call("/v1/jobs",validate_job(read(args.spec)),key=args.key or str(uuid.uuid4())))
+                elif args.action=="list":print_json(c.call("/v1/jobs"))
+                elif args.action=="status":print_json(c.call("/v1/jobs/"+args.job_id))
+                elif args.action=="cancel":print_json(c.call("/v1/jobs/"+args.job_id+"/cancel",{}))
+                else:
+                    until=time.monotonic()+args.timeout
+                    while time.monotonic()<until:
+                        result=c.call("/v1/jobs/"+args.job_id)
+                        if result["state"] in ("SUCCEEDED","FAILED","CANCELED"):
+                            print_json(result);return 0 if result["state"]=="SUCCEEDED" else 3
+                        time.sleep(.2)
+                    raise TimeoutError("wait timed out")
+            elif args.cmd=="experiment":
+                from .domain import job
+                spec=read(args.spec)
+                if set(spec)!={"seed","count","shard_size"}:raise ValueError("invalid experiment spec")
+                seed=integer(spec["seed"],0,2**64-1)
+                plan=partition(spec["count"],spec["shard_size"])
+                if len(plan)>128:raise ValueError("experiment exceeds 128 shard limit")
+                nodes=[{"name":f"shard-{i}","spec":job(parameters={"seed":seed,"start":a,"count":b-a}),"after":[]} for i,(a,b) in enumerate(plan)]
+                wf=c.call("/v1/workflows",{"nodes":nodes},key=args.key or str(uuid.uuid4()))
+                print("workflow "+wf["id"],file=sys.stderr)
+                until=time.monotonic()+args.timeout
+                results={}
+                while time.monotonic()<until:
+                    for key,j in wf["jobs"].items():
+                        if key in results:continue
+                        rec=c.call("/v1/jobs/"+j)
+                        if rec["state"] in ("FAILED","CANCELED"):raise RuntimeError("shard failed: "+j)
+                        if rec["state"]=="SUCCEEDED":results[key]=json.loads(fetch(c,rec["receipt"]["output"]["digest"]))
+                    if len(results)==len(plan):
+                        print_json({"workflow":wf["id"],"plan":plan,"result":reduce_pi(seed,spec["count"],plan,results.values())});return 0
+                    time.sleep(.2)
+                raise TimeoutError("experiment timed out; workflow remains durable")
+        return 0
+    except (ValueError,OSError,RuntimeError,KeyError) as exc:
+        print(str(exc),file=sys.stderr)
+        return 2
+if __name__=="__main__":raise SystemExit(main())

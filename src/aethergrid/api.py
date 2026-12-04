@@ -160,6 +160,15 @@ class Handler(BaseHTTPRequestHandler):
                     with s.connection() as c: c.execute("SELECT 1 FROM schema_migrations").fetchone()
                     result={"ready":True,"scope":"database-only"}
                 elif path=="/v1/workers": result=s.list_workers()
+                elif re.fullmatch(r"/v1/artifacts/[0-9a-f]{64}",path):
+                    import base64
+                    from .cas import verify
+                    h=path.rsplit("/",1)[1]
+                    with s.connection() as c:
+                        row=c.execute("SELECT size FROM refs WHERE digest=? LIMIT 1",(h,)).fetchone()
+                    if not row: raise KeyError(h)
+                    blob=verify(s.root,h,row["size"])
+                    result={"digest":h,"size":row["size"],"base64":base64.b64encode(blob.read_bytes()).decode()}
                 elif path in ("/v1/jobs","/v1/events"):
                     q=parse_qs(p.query,strict_parsing=True)
                     if set(q)-{"after","limit"} or any(len(v)!=1 for v in q.values()): raise ContractError("invalid pagination")
