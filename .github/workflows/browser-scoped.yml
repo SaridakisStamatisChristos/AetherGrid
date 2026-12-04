@@ -1,0 +1,27 @@
+name: Scoped browser evidence
+on:
+  push:
+    branches: ['feature/**']
+    paths:
+      - 'src/aethergrid/web/**'
+      - 'src/aethergrid/api.py'
+      - 'src/aethergrid/sessions.py'
+      - 'tests/browser_smoke.py'
+      - '.github/workflows/browser-scoped.yml'
+  workflow_dispatch:
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -e '.[test]' playwright==1.51.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser_smoke.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: real-dashboard-screenshots
+          path: evidence/screenshots/
+          if-no-files-found: error

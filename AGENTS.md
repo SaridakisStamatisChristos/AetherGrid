@@ -1,0 +1,3 @@
+# AetherGrid engineering rules
+
+Read docs/master-handoff.md and docs/evidence.md. Preserve the authoritative coordinator, generation fences, immutable contracts, owner-approved preinstalled workloads, CPU-first support, local-only defaults, and actual evidence. Never claim exactly-once computation or unverified physical LAN/GPU/hostile-code containment. No remote shell, unapproved code delivery, automatic discovery or sibling repo modification. Do not waive tests, fabricate outputs, or transfer stale evidence across commits. Keep PR draft until acceptance and explicit merge authorization. Continue from the actual branch and evidence ledger; A–F precede G–L.

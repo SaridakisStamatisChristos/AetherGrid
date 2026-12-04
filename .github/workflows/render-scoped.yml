@@ -1,0 +1,33 @@
+name: Scoped render evidence
+on:
+  push:
+    branches: ['feature/**']
+    paths:
+      - 'src/aethergrid/render.py'
+      - 'src/aethergrid/sdk.py'
+      - 'src/aethergrid/cli.py'
+      - 'src/aethergrid/profiles.py'
+      - 'src/aethergrid/worker.py'
+      - 'src/aethergrid/cas.py'
+      - 'src/aethergrid/client.py'
+      - 'src/aethergrid/api.py'
+      - 'src/aethergrid/store.py'
+      - 'tests/render_smoke.py'
+      - '.github/workflows/render-scoped.yml'
+  workflow_dispatch:
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -e '.[test]'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python tests/render_smoke.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: actual-distributed-render
+          path: evidence/render/
+          if-no-files-found: error

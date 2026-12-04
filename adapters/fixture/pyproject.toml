@@ -1,0 +1,10 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "aethergrid-adapter-fixture"
+version = "1.0.0"
+description = "Explicitly approved offline byte-transform example adapter"
+requires-python = ">=3.11,<3.13"
+[tool.setuptools]
+py-modules = ["aethergrid_adapter_fixture"]

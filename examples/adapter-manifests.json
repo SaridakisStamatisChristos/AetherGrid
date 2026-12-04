@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "contract": "aethergrid-operator-adapter-v1",
+  "status": "illustrative integration mappings; not tested with sibling repositories",
+  "mappings": [
+    {
+      "engine": "AetherLife",
+      "workload": "Independent simulation trials",
+      "contract": "indexed range and deterministic seed",
+      "requires": "locally installed approved profile"
+    },
+    {
+      "engine": "AetherMathStudio",
+      "workload": "Parameter sweep",
+      "contract": "immutable expression or experiment manifest and numeric result",
+      "requires": "locally installed approved profile"
+    },
+    {
+      "engine": "AetherAtlas",
+      "workload": "Map timeline frame ranges",
+      "contract": "immutable scene and global frame indices",
+      "requires": "locally installed approved profile"
+    },
+    {
+      "engine": "AetherCircuit",
+      "workload": "Circuit parameter sweep",
+      "contract": "immutable netlist and approved solver options",
+      "requires": "locally installed approved profile"
+    },
+    {
+      "engine": "AetherMotionStudio",
+      "workload": "Animation render ranges",
+      "contract": "immutable scene and global frame indices",
+      "requires": "locally installed approved profile"
+    },
+    {
+      "engine": "AetherRendering",
+      "workload": "CPU render tiles or frames",
+      "contract": "immutable scene and verified tile/frame coverage",
+      "requires": "locally installed approved profile"
+    },
+    {
+      "engine": "AetherCartoonStudio",
+      "workload": "Scene render ranges",
+      "contract": "immutable screenplay assets and global timeline indices",
+      "requires": "locally installed approved profile"
+    },
+    {
+      "engine": "CIVITAS",
+      "workload": "Seeded independent scenarios",
+      "contract": "immutable scenario, seed and reproducibility manifest",
+      "requires": "locally installed approved profile"
+    }
+  ]
+}

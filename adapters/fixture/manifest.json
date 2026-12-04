@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "profile": {
+    "id": "adapter_fixture",
+    "version": "1"
+  },
+  "distribution": "aethergrid-adapter-fixture",
+  "distribution_version": "1.0.0",
+  "entry": "aethergrid_adapter_fixture:transform",
+  "parameters": {
+    "operation": {
+      "const": "xor_a5"
+    }
+  },
+  "inputs": [
+    {
+      "name": "input.bin",
+      "max_bytes": 1048576
+    }
+  ],
+  "outputs": [
+    {
+      "name": "result.bin",
+      "max_bytes": 1048576
+    }
+  ],
+  "platforms": [
+    "linux",
+    "windows"
+  ],
+  "retry_policy": "pure",
+  "approval": "local explicit approval required"
+}
