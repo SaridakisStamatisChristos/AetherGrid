@@ -4,6 +4,12 @@ on:
     branches: ['feature/**']
     paths:
       - 'src/aethergrid/worker.py'
+      - 'src/aethergrid/profiles.py'
+      - 'src/aethergrid/cas.py'
+      - 'src/aethergrid/client.py'
+      - 'tests/test_streaming.py'
+      - 'tests/test_lost_ack.py'
+      - 'tests/test_profile_identity.py'
       - 'src/aethergrid/store.py'
       - 'src/aethergrid/auth.py'
       - 'src/aethergrid/api.py'
@@ -33,4 +39,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -e '.[test]'
-      - run: python -m pytest -q tests/test_runner.py tests/test_workers_e2e.py tests/test_tls_api.py tests/test_worker_sessions.py tests/test_recovery_http.py tests/test_worker_loss.py
+      - run: python -m pytest -q tests/test_runner.py tests/test_workers_e2e.py tests/test_tls_api.py tests/test_worker_sessions.py tests/test_recovery_http.py tests/test_worker_loss.py tests/test_streaming.py tests/test_lost_ack.py tests/test_profile_identity.py

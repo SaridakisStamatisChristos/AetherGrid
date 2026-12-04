@@ -4,6 +4,12 @@ on:
     branches: ['feature/**']
     paths:
       - 'src/aethergrid/render.py'
+      - 'src/aethergrid/profiles.py'
+      - 'src/aethergrid/worker.py'
+      - 'src/aethergrid/cas.py'
+      - 'src/aethergrid/client.py'
+      - 'src/aethergrid/api.py'
+      - 'src/aethergrid/store.py'
       - 'tests/render_smoke.py'
       - '.github/workflows/render-scoped.yml'
   workflow_dispatch:

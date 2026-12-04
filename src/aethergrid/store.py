@@ -84,6 +84,8 @@ class Store:
         self.storage_quota_bytes=integer(storage_quota_bytes,1048576,2**50)
         self.max_pending_jobs=integer(max_pending_jobs,1,1000000)
         self.blob_lock=threading.RLock()
+        from .profiles import installed_profiles
+        self.fingerprints=installed_profiles()
         self.lock=open(self.root/"coordinator.lock","a+b")
         try:
             if os.name=="nt":
@@ -300,7 +302,7 @@ class Store:
         return w
 
     def _inventory(self,i):
-        if type(i) is not dict or set(i)!={"capacity","available","os","arch","tags","profiles"}:
+        if type(i) is not dict or set(i)!={"capacity","available","os","arch","tags","profiles","fingerprints"}:
             raise ContractError("invalid inventory")
         resources(i["capacity"],capacity=True)
         resources(i["available"],capacity=True)
@@ -312,6 +314,9 @@ class Store:
         profiles=i["profiles"]
         if type(profiles) is not list or any(type(p) is not str or p not in {"monte_carlo_pi:1","grid_search:1","render_frames:1"} for p in profiles) or len(set(profiles))!=len(profiles):
             raise ContractError("invalid approved profiles")
+        hashes=i["fingerprints"]
+        if type(hashes) is not dict or set(hashes)!=set(profiles):raise ContractError("missing profile fingerprint")
+        for value in hashes.values():sha(value)
 
     def _session(self,c,w,boot,*,active=False):
         row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()
@@ -382,7 +387,8 @@ class Store:
         if not set(req["tags"]).issubset(inventory["tags"]):
             return False
         profile=spec["profile"]
-        if profile["id"]+":"+profile["version"] not in inventory["profiles"]:
+        key=profile["id"]+":"+profile["version"]
+        if key not in inventory["profiles"] or inventory.get("fingerprints",{}).get(key)!=self.fingerprints.get(key):
             return False
         return all(reserved[k]+spec["resources"][k]<=inventory["capacity"][k] and spec["resources"][k]<=inventory["available"][k] for k in RESOURCES)
 
@@ -413,7 +419,7 @@ class Store:
                 c.execute("INSERT INTO attempts(id,job,worker,generation,state,deadline,wall_deadline) VALUES(?,?,?,?,?,?,?)",(a,j["id"],w,g,"OFFERED",deadline,self.wall()+self.lease_ms))
                 c.execute("INSERT INTO reservations VALUES(?,?,?,?,?)",(a,w,*(spec["resources"][k] for k in RESOURCES)))
                 self.event(c,"LEASE",j["id"],{"attempt":a,"generation":g,"worker":w})
-                return {"attempt":a,"job":j["id"],"generation":g,"lease_ms":self.lease_ms,"spec":spec}
+                return {"attempt":a,"job":j["id"],"generation":g,"lease_ms":self.lease_ms,"spec":spec,"profile_fingerprint":self.fingerprints[spec["profile"]["id"]+":"+spec["profile"]["version"]]}
             return None
 
     def _owned(self,c,w,a,g,states,boot=None):
@@ -617,7 +623,12 @@ class Store:
             staged=c.execute("SELECT name,digest,size FROM staged WHERE attempt=?",(a,)).fetchone()
             if staged is None or dict(staged)!=manifest:
                 raise Conflict("output not staged")
-            receipt={"job":row["job"],"attempt":a,"generation":g,"spec_hash":digest(decoded(row["spec"])),"output":manifest}
+            spec=decoded(row["spec"])
+            profile_key=spec["profile"]["id"]+":"+spec["profile"]["version"]
+            receipt={"job":row["job"],"attempt":a,"generation":g,"spec_hash":digest(spec),"output":manifest,
+                     "worker":w,"profile":spec["profile"],"profile_fingerprint":self.fingerprints[profile_key],
+                     "inputs":spec["inputs"],"parameters_hash":digest(spec["parameters"]),
+                     "accepted_wall_ms":self.wall(),"exit_status":0}
             raw=canonical(receipt).decode()
             c.execute("INSERT INTO refs VALUES(?,?,?,?)",(row["job"],manifest["name"],manifest["digest"],manifest["size"]))
             c.execute("UPDATE attempts SET state='SUCCEEDED',receipt=? WHERE id=?",(raw,a))

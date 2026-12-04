@@ -4,13 +4,14 @@ from aethergrid.domain import job,Conflict,ContractError
 from aethergrid.store import Store
 from aethergrid.science import execute
 from aethergrid.domain import canonical
+from aethergrid.profiles import installed_profiles
 
 class Clock:
     t=1000
     def __call__(self): return self.t
 
 def inventory(slots=1):
-    return {"capacity":{"cpu_slots":slots,"memory_mib":1024,"scratch_mib":1024},"available":{"cpu_slots":slots,"memory_mib":1024,"scratch_mib":1024},"os":"linux","arch":"x86_64","tags":[],"profiles":["monte_carlo_pi:1"]}
+    return {"capacity":{"cpu_slots":slots,"memory_mib":1024,"scratch_mib":1024},"available":{"cpu_slots":slots,"memory_mib":1024,"scratch_mib":1024},"os":"linux","arch":"x86_64","tags":[],"profiles":["monte_carlo_pi:1"],"fingerprints":{"monte_carlo_pi:1":installed_profiles()["monte_carlo_pi:1"]}}
 
 @pytest.fixture
 def setup(tmp_path):

@@ -12,6 +12,7 @@ from .client import Client,ApiError
 from .domain import validate_job,canonical,identifier
 from .hardware import inventory
 from .runner import launch,Guard
+from .profiles import installed_profiles
 
 def private_write(path,data):
     with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"wb") as file:
@@ -74,6 +75,11 @@ def work_loop(client,root,journal,boot,report,once,stop):
                 except ApiError as exc:
                     if exc.status!=503 or attempt==2:raise
                 time.sleep(.05)
+        profile_key=spec["profile"]["id"]+":"+spec["profile"]["version"]
+        if grant.get("profile_fingerprint")!=installed_profiles().get(profile_key):
+            call("fail",reason="PROFILE_MISMATCH",transient=False)
+            if once:return False
+            continue
         current=report()
         if any(spec["resources"][k]>current["available"][k] for k in spec["resources"]):
             call("fail",reason="LOCAL_ADMISSION",transient=True)
