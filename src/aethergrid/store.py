@@ -509,6 +509,8 @@ class Store:
         name(reason)
         if type(transient) is not bool:
             raise ContractError("invalid retry flag")
+        if transient and reason not in ("LOCAL_ADMISSION","WORKER_STOPPED","IO_TEMPORARY","NETWORK_TEMPORARY"):
+            raise ContractError("unapproved transient failure classification")
         with self.tx() as c:
             row=self._owned(c,w,a,g,("OFFERED","STARTED"),boot)
             spec=decoded(row["spec"])

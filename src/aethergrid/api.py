@@ -12,6 +12,8 @@ from .domain import ContractError,Conflict,canonical,fields
 from .tls import server_context
 from .sessions import Sessions,COOKIE
 from pathlib import Path
+import time
+from collections import OrderedDict
 
 MAX_BODY=1_500_000
 
@@ -27,6 +29,8 @@ class ApiServer(ThreadingHTTPServer):
         self.sessions=Sessions()
         self.context=server_context(pki)
         self.slots=threading.BoundedSemaphore(16)
+        self.rate_lock=threading.Lock()
+        self.auth_rates=OrderedDict()
         super().__init__(address,Handler)
         self.host_header=f"{address[0]}:{self.server_port}"
 
@@ -55,6 +59,18 @@ class ApiServer(ThreadingHTTPServer):
             super().process_request_thread(request,client_address)
         finally:
             self.slots.release()
+
+    def allow_auth(self,ip):
+        # Bound unauthenticated login/pairing attempts per source with a monotonic window.
+        now=int(time.monotonic()//60)
+        with self.rate_lock:
+            key=(ip,now)
+            if key not in self.auth_rates and len(self.auth_rates)>=1024:self.auth_rates.popitem(last=False)
+            count=self.auth_rates.get(key,0)
+            if count>=30:return False
+            self.auth_rates[key]=count+1
+            self.auth_rates.move_to_end(key)
+            return True
 
     def handle_error(self,request,client_address):
         # Never dump authorization headers or attacker-controlled request data.
@@ -145,6 +161,8 @@ class Handler(BaseHTTPRequestHandler):
             if not post and path in ("/","/app.js","/style.css"):
                 return self.static(path)
             if post and path=="/v1/session/login":
+                if not self.server.allow_auth(self.client_address[0]):
+                    return self.send_json(429,{"code":"RATE_LIMIT","message":"RATE_LIMIT","request_id":str(uuid.uuid4()),"details":{}})
                 if origin!=expected:raise Forbidden("login origin required")
                 body=fields(self.body(),("credential",))
                 auth.authenticate(body["credential"],"operator")
@@ -161,6 +179,8 @@ class Handler(BaseHTTPRequestHandler):
             if not post and path=="/healthz":
                 return self.send_json(200,{"alive":True})
             if post and path=="/v1/workers/enroll":
+                if not self.server.allow_auth(self.client_address[0]):
+                    return self.send_json(429,{"code":"RATE_LIMIT","message":"RATE_LIMIT","request_id":str(uuid.uuid4()),"details":{}})
                 if cookie or origin:raise Forbidden("enrollment requires worker client")
                 body=fields(self.body(),("inventory","boot"))
                 return self.send_json(201,auth.enroll(self.bearer(),body["inventory"],body["boot"]))
