@@ -80,7 +80,7 @@ def decoded(row):
     return json.loads(row)
 
 class Store:
-    def __init__(self, directory, *, clock=now_ms, wall=wall_ms, lease_ms=30000, freshness_ms=15000, storage_quota_bytes=2**30, max_pending_jobs=10000):
+    def __init__(self, directory, *, clock=now_ms, wall=wall_ms, lease_ms=30000, freshness_ms=15000, storage_quota_bytes=2**30, max_pending_jobs=10000,hold_wait_ms=30000,hold_ms=10000):
         self.root=Path(directory)
         self.root.mkdir(parents=True,exist_ok=True)
         self.path=self.root/"state.sqlite3"
@@ -90,6 +90,8 @@ class Store:
         self.freshness_ms=integer(freshness_ms,100,600000)
         self.storage_quota_bytes=integer(storage_quota_bytes,1048576,2**50)
         self.max_pending_jobs=integer(max_pending_jobs,1,1000000)
+        self.hold_wait_ms=integer(hold_wait_ms,0,600000)
+        self.hold_ms=integer(hold_ms,0,60000)
         self.blob_lock=threading.RLock()
         from .profiles import installed_profiles
         self.fingerprints=installed_profiles()
@@ -328,7 +330,16 @@ class Store:
                 elif spec["resources"][k]+w["reserved"][k]>inv["capacity"][k] or spec["resources"][k]>inv["available"][k]:reasons.append("AVAILABLE_"+k)
             if any(w["reserved"].values()):reasons.append("BUSY")
             result.append({"worker":w["id"],"eligible_snapshot":not reasons,"reasons":reasons})
-        return {"job":j,"state":row["state"],"paused":self.metrics()["paused"],"workers":result,"note":"eligibility snapshot, not scheduling guarantee"}
+        paused=self.metrics()["paused"]
+        if row["state"]=="BLOCKED":reason="DEPENDENCY"
+        elif row["state"]=="RETRY_WAIT":reason="RETRY_BACKOFF"
+        elif paused and row["state"]=="QUEUED":reason="PAUSED"
+        elif row["state"]!="QUEUED":reason=None
+        elif any(w["eligible_snapshot"] for w in result):reason="ELIGIBLE_OR_BOUNDED_HOLD"
+        elif any(any(x.startswith(("CAPACITY_","AVAILABLE_")) or x=="BUSY" for x in w["reasons"]) for w in result):reason="CAPACITY"
+        elif any("WORKER_DRAIN" in w["reasons"] for w in result):reason="DRAIN"
+        else:reason="NO_COMPATIBLE_WORKER"
+        return {"job":j,"state":row["state"],"paused":paused,"reason":reason,"workers":result,"note":"eligibility snapshot, not scheduling guarantee"}
 
     def list_workers(self):
         with self.connection() as c:
@@ -510,7 +521,7 @@ class Store:
             c.execute("UPDATE settings SET value=? WHERE key='paused'",(str(int(paused)),))
             self.event(c,"PAUSE","scheduler",{"paused":paused})
 
-    def _feasible(self,spec,inventory,reserved):
+    def _compatible_capacity(self,spec,inventory):
         req=spec["requirements"]
         if any(req[k] and inventory[k] not in req[k] for k in ("os","arch")):
             return False
@@ -520,7 +531,10 @@ class Store:
         key=profile["id"]+":"+profile["version"]
         if key not in inventory["profiles"] or inventory.get("fingerprints",{}).get(key)!=self.fingerprints.get(key):
             return False
-        return all(reserved[k]+spec["resources"][k]<=inventory["capacity"][k] and spec["resources"][k]<=inventory["available"][k] for k in RESOURCES)
+        return all(spec["resources"][k]<=inventory["capacity"][k] for k in RESOURCES)
+
+    def _feasible(self,spec,inventory,reserved):
+        return self._compatible_capacity(spec,inventory) and all(reserved[k]+spec["resources"][k]<=inventory["capacity"][k] and spec["resources"][k]<=inventory["available"][k] for k in RESOURCES)
 
     def claim(self,w,*,boot=None):
         with self.tx() as c:
@@ -536,10 +550,19 @@ class Store:
             i=decoded(row["inventory"])
             sums=c.execute("SELECT COALESCE(SUM(cpu_slots),0),COALESCE(SUM(memory_mib),0),COALESCE(SUM(scratch_mib),0) FROM reservations WHERE worker=?",(w,)).fetchone()
             reserved=dict(zip(RESOURCES,sums))
-            # Filter infeasible requests before the bounded result window.
-            # JSON fields are validated on submission; never interpret them as SQL.
+            # Filter incompatible work before taking the bounded window. A
+            # statically capable head job may temporarily hold younger allocations
+            # while observed memory or scratch availability recovers.
+            ready="(state='QUEUED' OR (state='RETRY_WAIT' AND EXISTS (SELECT 1 FROM retry_deadlines WHERE retry_deadlines.job=jobs.id AND deadline<=?)))"
+            order=" ORDER BY (json_extract(spec,'$.priority')+MIN(200,MAX(0,(?-queued_ms)/1000))) DESC,seq,id"
+            wall=self.wall();mono=self.clock()
             c.create_function("grid_feasible",1,lambda raw:int(self._feasible(decoded(raw),i,reserved)),deterministic=True)
-            jobs=c.execute("SELECT * FROM jobs WHERE (state='QUEUED' OR (state='RETRY_WAIT' AND EXISTS (SELECT 1 FROM retry_deadlines WHERE retry_deadlines.job=jobs.id AND deadline<=?))) AND grid_feasible(spec)=1 ORDER BY (json_extract(spec,'$.priority')+MIN(200,MAX(0,(?-queued_ms)/1000))) DESC,seq,id LIMIT 512",(self.clock(),self.wall())).fetchall()
+            c.create_function("grid_compatible",1,lambda raw:int(self._compatible_capacity(decoded(raw),i)),deterministic=True)
+            head=c.execute("SELECT seq,spec,queued_ms FROM jobs WHERE "+ready+" AND grid_compatible(spec)=1"+order+" LIMIT 1",(mono,wall)).fetchone()
+            hold=head is not None and self.hold_wait_ms<=wall-head["queued_ms"]<self.hold_wait_ms+self.hold_ms and not self._feasible(decoded(head["spec"]),i,reserved)
+            constraint=" AND seq<=?" if hold else ""
+            args=(mono,head["seq"],wall) if hold else (mono,wall)
+            jobs=c.execute("SELECT * FROM jobs WHERE "+ready+" AND grid_feasible(spec)=1"+constraint+order+" LIMIT 512",args).fetchall()
             for j in jobs:
                 spec=decoded(j["spec"])
                 if not self._feasible(spec,i,reserved):
