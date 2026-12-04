@@ -1,0 +1,57 @@
+# Development operator runbook
+
+Status: partial implementation. Use a disposable loopback test environment. Physical LAN activation is implemented as an explicit private IPv4 bind option but not accepted for deployment until remaining security/recovery gates close.
+
+## Loopback
+
+Install per README. In terminal 1:
+
+```sh
+aethergrid coordinator init --data-dir grid-data
+aethergrid coordinator serve --data-dir grid-data
+```
+
+Save the displayed operator credential securely, separately from logs; never commit it. The init prints the server fingerprint and CA path. Replace PIN below with that verified fingerprint. Commands ask for the operator credential interactively unless AETHERGRID_TOKEN is set in the process environment. Avoid recording secret output.
+
+In terminal 2:
+```sh
+aethergrid enroll create --ca grid-data/pki/ca.pem --fingerprint PIN
+aethergrid worker pair --url https://127.0.0.1:8745 --ca grid-data/pki/ca.pem --fingerprint PIN --config worker-a/worker.json --cpu-slots 1 --memory-mib 256 --scratch-mib 64
+aethergrid worker run --config worker-a/worker.json
+```
+
+Repeat in another terminal with a fresh pairing token and separate worker-b directory. Ensure real detected RAM/disk capacity suffices. Use nonadministrator user accounts. For Windows use forward slashes or native path separators.
+
+In another terminal:
+```sh
+aethergrid workers list --ca grid-data/pki/ca.pem --fingerprint PIN
+aethergrid experiment run examples/pi-sweep.json --ca grid-data/pki/ca.pem --fingerprint PIN --key experiment-demo-1
+```
+
+The same idempotency key with the same experiment plan reuses its submitted workflow; the CLI downloads accepted outputs and reduces counts. If the experiment times out, the workflow persists.
+
+For browser access, independently verify the server fingerprint and configure the private CA in a dedicated local browser profile via the browser/OS's documented trust mechanism. The project never modifies system trust automatically. Navigate to https://127.0.0.1:8745 and authenticate as operator. Never bypass certificate warnings for a real deployment.
+
+## Development video test
+
+Install FFmpeg/ffprobe with H.264 encoder via a trusted local package manager. In the installed checkout run:
+```sh
+python tests/render_smoke.py
+```
+This creates an isolated loopback coordinator and two worker processes; outputs are written under evidence/render. It is not a physical LAN benchmark. No arbitrary FFmpeg options are taken from job parameters.
+
+## Offline backup
+
+Stop coordinator and workers first. The backup CLI opens the database under the single-instance lock; startup conservatively fences old leases. Do not use this command on a live coordinator.
+```sh
+aethergrid backup create --data-dir grid-data --out backup-demo
+aethergrid backup verify backup-demo
+aethergrid backup restore backup-demo --out restored-grid
+```
+Restore replaces trust and revokes old workers. Store backup directories privately; they include operational metadata and hashed credentials, not private server keys. Current backup is not a power-loss-certified snapshot. No GC is enabled.
+
+## Recovery limitations
+
+On coordinator restart, prior leases are fenced and workers quarantined. Worker boot/session reconciliation is not yet complete; revoke the old identity and explicitly pair a fresh worker directory after confirming no old process is active. Never delete an active-attempt journal before independently verifying termination. Windows credential ACL hardening, process-grandchild/kill fault tests and network partition verification are outstanding.
+
+LAN test plan after acceptance: install identical pinned package on authorized machines, initialize with selected private IPv4 SAN, start with --listen-lan --host ADDRESS, transfer the CA out of band and verify the server fingerprint, permit only the chosen private subnet via operator-managed firewall, pair separately, compare one/two-worker results, interrupt one worker, check fencing and recovery, restore a verified backup. No automatic firewall changes or network scanning.

@@ -1,5 +1,64 @@
 # AetherGrid
 
-Local-first, CPU-first distributed computation for explicitly enrolled, owner-authorized LAN workers.
+**Local-first CPU computation, scientific workflows and distributed rendering.**
 
-Development in progress. No verified release exists yet. Campaigns A–F are the initial release boundary; G–L remain deferred. See the implementation branch for evidence and outstanding acceptance gates.
+> Development candidate 0.1.0 — A–F partial. Not a verified v1.0 release. Do not deploy on an untrusted network. See [acceptance ledger](docs/evidence.md).
+
+AetherGrid coordinates explicitly enrolled computers, scheduling only approved pure workloads. It uses SQLite for authoritative job state and a content-addressed store for accepted outputs. A worker may compute more than once after lease loss; only a current generation can publish a terminal result.
+
+```mermaid
+flowchart LR
+  O[Operator CLI / browser] -->|Verified HTTPS| C[Coordinator]
+  C --> D[(SQLite WAL)]
+  C --> A[(SHA-256 artifacts)]
+  W1[Ubuntu worker] -->|TLS pull| C
+  W2[Windows worker] -->|TLS pull| C
+  W1 --> P1[Owned child process]
+  W2 --> P2[Windows Job Object]
+```
+
+## Current working surfaces
+
+- Typed scientific jobs, deterministic indexed Monte Carlo and grid search.
+- Atomic workflows, transactional reservations, generation fencing and bounded retry.
+- Private CA, server certificate pinning, one-time pairing and scoped worker credentials.
+- Real child processes, CPU/memory/scratch admission and local lease watchdog.
+- Operator CLI, browser login, dashboard, job history and verified artifact download.
+- Snapshot/restore with new trust credentials.
+- CPU frame range fixture and validated FFmpeg assembly (latest end-to-end video evidence pending at this checkpoint).
+
+## Evidence
+
+- [33-test core run](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47291813681) at a8c91e9295f09956f3fdb622a69e6179b071e030.
+- [Windows and Ubuntu worker integration](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47290699321) at a1cc99355b5127328d1400224131b43d1e63a508.
+- [Real browser screenshots](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47291504030) at 2aeebd9ae7286883420759a65bea790056f6d0a5 (artifact: real-dashboard-screenshots).
+- [Current render workflow](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47291806409) and [browser rerun](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47291806780).
+- [Draft PR #1](https://github.com/SaridakisStamatisChristos/AetherGrid/pull/1).
+
+These are process-level distributed tests on CI hosts, not physical-LAN deployment evidence. Earlier runs do not certify later revisions.
+
+## Development install
+
+Clone the implementation branch. Python 3.11 or 3.12 is the declared support target. Only scoped Python 3.11 evidence is currently available.
+
+Ubuntu:
+```sh
+bash scripts/install.sh
+source .venv/bin/activate
+aethergrid doctor
+aethergrid compute-local examples/pi-job.json
+```
+
+Windows PowerShell:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+.\.venv\Scripts\Activate.ps1
+aethergrid doctor
+aethergrid compute-local examples/pi-job.json
+```
+
+Use [operator runbook](docs/operations.md) for a loopback development run. Production hardening, full release matrix and remaining requirements must be completed before v1.0.
+
+## Boundaries
+
+No arbitrary remote shell, uploaded executable execution, automatic discovery or remote installation. No hostile-code sandbox, GPU support, exactly-once computation or verified physical-LAN claim. Do not expose this development candidate to public networks. G–L remain untouched.
