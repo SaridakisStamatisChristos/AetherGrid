@@ -83,6 +83,10 @@ def main():
     net(p);p.add_argument("digest");p.add_argument("--out",required=True)
     p=cmd.add_parser("experiment").add_subparsers(dest="action",required=True).add_parser("run")
     net(p);p.add_argument("spec");p.add_argument("--timeout",type=float,default=120);p.add_argument("--key",default=None)
+    bk=cmd.add_parser("backup").add_subparsers(dest="action",required=True)
+    p=bk.add_parser("create");p.add_argument("--data-dir",required=True);p.add_argument("--out",required=True)
+    p=bk.add_parser("verify");p.add_argument("source")
+    p=bk.add_parser("restore");p.add_argument("source");p.add_argument("--out",required=True);p.add_argument("--host",default="127.0.0.1")
     args=parser.parse_args()
     try:
         if args.cmd=="doctor":
@@ -90,6 +94,16 @@ def main():
             print_json({"python":platform.python_version(),"ffmpeg":shutil.which("ffmpeg"),"inventory":inventory(Path.cwd()),"sensors":sensors(Path.cwd())})
         elif args.cmd=="compute-local":
             print_json(execute(validate_job(read(args.spec))))
+        elif args.cmd=="backup":
+            from .backup import backup,verify_backup,restore
+            if args.action=="verify": print_json(verify_backup(args.source))
+            elif args.action=="restore": print_json(restore(args.source,args.out,args.host))
+            else:
+                from .store import Store
+                if not (Path(args.data_dir)/"state.sqlite3").is_file():raise ValueError("missing coordinator data")
+                store=Store(args.data_dir)
+                try: print_json(backup(store,args.out))
+                finally:store.close()
         elif args.cmd=="coordinator":
             from .store import Store
             from .auth import Auth

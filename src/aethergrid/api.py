@@ -158,7 +158,8 @@ class Handler(BaseHTTPRequestHandler):
             if not post:
                 if path=="/v1/ready":
                     with s.connection() as c: c.execute("SELECT 1 FROM schema_migrations").fetchone()
-                    result={"ready":True,"scope":"database-only"}
+                    result=s.scrub()
+                    if not result["ready"]:return self.send_json(503,{"code":"INTEGRITY_FAILURE","message":"referenced artifact missing or corrupt","details":result})
                 elif path=="/v1/workers": result=s.list_workers()
                 elif re.fullmatch(r"/v1/artifacts/[0-9a-f]{64}",path):
                     import base64

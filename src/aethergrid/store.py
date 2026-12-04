@@ -99,6 +99,8 @@ class Store:
                 for a in c.execute("SELECT * FROM attempts WHERE state IN ('OFFERED','STARTED','CANCEL_REQUESTED')").fetchall():
                     self._expire(c,a,"COORDINATOR_RESTART")
                 c.execute("UPDATE workers SET status='QUARANTINED' WHERE status IN ('ACTIVE','DRAIN')")
+                if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pair_tokens'").fetchone():
+                    c.execute("DELETE FROM pair_tokens")
         except BaseException:
             self.lock.close()
             raise
@@ -453,6 +455,16 @@ class Store:
             self._release(c,a)
             self.event(c,"FAIL",row["job"],{"attempt":a,"state":state,"reason":reason})
             self._propagate(c)
+
+    def scrub(self):
+        from .cas import verify
+        with self.connection() as c:
+            refs=c.execute("SELECT DISTINCT digest,size FROM refs ORDER BY digest").fetchall()
+        failures=[]
+        for row in refs:
+            try: verify(self.root,row["digest"],row["size"])
+            except (OSError,ContractError): failures.append(row["digest"])
+        return {"checked":len(refs),"failures":failures,"ready":not failures}
 
     def stage(self,w,a,g,logical,data):
         # Small bounded built-in outputs only. The CAS streaming API is a later gate.
