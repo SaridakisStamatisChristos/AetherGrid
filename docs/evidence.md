@@ -185,3 +185,7 @@ Baseline `86ad859aec3282acc1e992ce5418f4bbc3eabe17` passed [all six release jobs
 Consolidated revision adds typed core domain/science checks, keyboard-scrollable tables and updated documentation. Full qualification is triggered again. Residual trust/operational restrictions are explicitly recorded in release-checklist.md and adversarial-review.md. No third-party audit or LAN test is claimed. No merge or license grant.
 
 Visual test run 47306247976 exposed shorthand CSS hex parsing (#fff), not a passing contrast measurement. Repair expands three-digit hex before measuring all original palette pairs; no contrast assertion is removed. Core, worker portability and render at d8aab6fa passed. Final matrix rerun on repaired head.
+
+## Owner acceptance and main consolidation
+
+All six jobs of [release qualification 47306803311](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47306803311) completed successfully at `7606c4181c050ae49182d0c10f12e84302e5046f`. Owner explicitly approved merging PR #1. GitHub confirmed merge commit `20640ee2fead7958d029595ff1d547e81061a442`. Final media evidence artifact: 15827360474; measured capacity artifact: 15827235743. Earlier checkpoint statuses are historical. The code remains package version 0.1.0; no project license or release tag is implied. Physical LAN and external independent audit are still unverified.
