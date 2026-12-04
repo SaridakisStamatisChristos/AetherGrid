@@ -4,6 +4,7 @@ No deletion or GC is available in this milestone; blobs remain immutable.
 Only the DB snapshot is authoritative for selecting referenced bytes.
 """
 import hashlib
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ def filehash(p):
     return h.hexdigest()
 
 def referenced(db):
-    with sqlite3.connect(db) as c:
+    with closing(sqlite3.connect(db)) as c:
         if c.execute("PRAGMA integrity_check").fetchone()[0]!="ok":raise ContractError("database integrity failure")
         if c.execute("PRAGMA foreign_key_check").fetchone() is not None:raise ContractError("invalid database references")
         tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -35,7 +36,8 @@ def backup(store,destination):
     dst.parent.mkdir(parents=True,exist_ok=True)
     stage=Path(tempfile.mkdtemp(prefix=".grid-backup-",dir=dst.parent))
     try:
-        if os.name!="nt":stage.chmod(0o700)
+        from .private_files import private
+        private(stage,directory=True)
         db=stage/"state.sqlite3"
         with store.connection() as src:
             target=sqlite3.connect(db)
@@ -76,6 +78,8 @@ def restore(source,destination,host="127.0.0.1"):
     dst.parent.mkdir(parents=True,exist_ok=True)
     stage=Path(tempfile.mkdtemp(prefix=".grid-restore-",dir=dst.parent))
     try:
+        from .private_files import private
+        private(stage,directory=True)
         shutil.copyfile(src/"state.sqlite3",stage/"state.sqlite3")
         for entry in manifest["blobs"]:
             h,size=entry["digest"],entry["size"]

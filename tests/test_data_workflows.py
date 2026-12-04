@@ -6,7 +6,8 @@ from aethergrid.client import ApiError
 from aethergrid.worker import private_write
 from aethergrid.hardware import inventory
 from aethergrid.backup import backup,verify_backup,restore
-from aethergrid.science import pi
+from fractions import Fraction
+import struct
 from test_tls_api import live
 
 def test_actual_data_workflows(live,tmp_path):
@@ -41,7 +42,13 @@ def test_actual_data_workflows(live,tmp_path):
         assert sink.getvalue()==raw.upper()[::-1]
         assert a["receipt"]["inputs"][0]["digest"]==op.call("/v1/jobs/"+first)["receipt"]["output"]["digest"]
         sink=io.BytesIO();op.download(b["jobs"]["reduce"]["receipt"]["output"]["digest"],sink)
-        assert json.loads(sink.getvalue())["hits"]==pi({"seed":7,"start":0,"count":123})["hits"]
+        expected=0
+        for index in range(123):
+            x,y=[int.from_bytes(hashlib.sha256(b"aethergrid-sha256-v1\0"+struct.pack(">QQI",7,index,k)).digest()[:8],"big") for k in (0,1)]
+            expected+=x*x+y*y<2**128
+        result=json.loads(sink.getvalue())
+        assert result["hits"]==expected
+        assert Fraction(result["numerator"],result["denominator"])==Fraction(4*expected,123)
         assert op.call("/v1/experiments",{"seed":7,"count":123,"shard_size":31})==b
     finally:
         if proc.poll() is None:proc.kill();proc.wait(timeout=10)
@@ -57,4 +64,7 @@ def test_import_backup_and_unknown_input(tmp_path):
         manifest=backup(s,tmp_path/"backup")
         assert {"digest":h,"size":len(raw)} in manifest["blobs"]
         assert verify_backup(tmp_path/"backup")==manifest
+        from aethergrid.cas import verify
+        restored=restore(tmp_path/"backup",tmp_path/"restored")
+        assert verify(tmp_path/"restored",h,len(raw)).read_bytes()==raw
     finally:s.close()
