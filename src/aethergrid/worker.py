@@ -90,11 +90,12 @@ def run_worker(config_path,*,once=False,stop=None):
                 if canceled:
                     call("canceled")
                 elif code==0 and not stopping() and time.monotonic()<deadline:
-                    out=cwd/"result.json"
+                    logical=spec["outputs"][0]["name"]
+                    out=cwd/logical
                     if out.is_symlink() or not out.is_file() or out.stat().st_size>spec["outputs"][0]["max_bytes"]:
                         call("fail",reason="OUTPUT_CONTRACT",transient=False)
                     else:
-                        m=call("uploads/result.json",base64=base64.b64encode(out.read_bytes()).decode())
+                        m=call("uploads/"+logical,base64=base64.b64encode(out.read_bytes()).decode())
                         call("complete",manifest=m)
                         completed=True
                 elif not stopping():

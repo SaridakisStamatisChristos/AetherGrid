@@ -298,7 +298,7 @@ class Store:
             raise ContractError("unsupported platform")
         strings(i["tags"])
         profiles=i["profiles"]
-        if type(profiles) is not list or any(type(p) is not str or p not in {"monte_carlo_pi:1","grid_search:1"} for p in profiles) or len(set(profiles))!=len(profiles):
+        if type(profiles) is not list or any(type(p) is not str or p not in {"monte_carlo_pi:1","grid_search:1","render_frames:1"} for p in profiles) or len(set(profiles))!=len(profiles):
             raise ContractError("invalid approved profiles")
 
     def heartbeat(self,w,boot,inventory):

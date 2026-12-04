@@ -184,13 +184,13 @@ class Handler(BaseHTTPRequestHandler):
                 elif action=="fail":
                     fields(body,("generation","reason","transient"))
                     result=s.fail(w,a,body["generation"],body["reason"],body["transient"])
-                elif action=="uploads/result.json":
+                elif action.startswith("uploads/"):
                     import base64,binascii
                     fields(body,("generation","base64"))
                     if type(body["base64"]) is not str: raise ContractError("invalid upload")
                     try: data=base64.b64decode(body["base64"],validate=True)
                     except (ValueError,binascii.Error): raise ContractError("invalid upload")
-                    result=s.stage(w,a,body["generation"],"result.json",data)
+                    result=s.stage(w,a,body["generation"],action.split("/")[1],data)
                 else:
                     fields(body,("generation",))
                     result={"start":s.start,"renew":s.renew,"canceled":s.canceled}[action](w,a,body["generation"])

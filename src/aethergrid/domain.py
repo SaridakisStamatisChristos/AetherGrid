@@ -13,7 +13,7 @@ class Conflict(RuntimeError):
 
 MAX_JSON = 65536
 MAX_U64 = (1 << 64) - 1
-PROFILE_OUTPUT = {"monte_carlo_pi": "result.json", "grid_search": "result.json"}
+PROFILE_OUTPUT = {"monte_carlo_pi": "result.json", "grid_search": "result.json", "render_frames": "frames.zip"}
 RESOURCES = ("cpu_slots", "memory_mib", "scratch_mib")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
@@ -89,6 +89,13 @@ def validate_parameters(profile, p):
         integer(p["start"], -10**9, 10**9)
         integer(p["count"], 1, 10_000_000)
         integer(p["target"], -10**9, 10**9)
+    elif profile == "render_frames":
+        fields(p, ("seed","start","count"))
+        integer(p["seed"],0,MAX_U64)
+        integer(p["start"],0,119)
+        integer(p["count"],1,12)
+        if p["start"]+p["count"]>120:
+            raise ContractError("frame range outside scene")
     else:
         raise ContractError("unapproved profile")
     return p

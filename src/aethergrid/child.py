@@ -15,8 +15,12 @@ def main():
         libc=ctypes.CDLL(None,use_errno=True)
         if libc.prctl(1,9,0,0,0)!=0 or os.getppid()!=parent: return 3
     spec=validate_job(json.loads(Path("spec.json").read_bytes()))
-    result=canonical(execute(spec))
-    with open("result.json","xb") as file:
+    if spec["profile"]["id"]=="render_frames":
+        from .render import render_range
+        result=render_range(spec["parameters"])
+    else:
+        result=canonical(execute(spec))
+    with open(spec["outputs"][0]["name"],"xb") as file:
         file.write(result)
         file.flush()
         os.fsync(file.fileno())
