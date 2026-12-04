@@ -79,3 +79,6 @@ class Grid:
         return self.client.call("/v1/jobs/"+identifier(job_id)+"/diagnostics")
     def metrics(self):
         return self.client.call("/v1/metrics")
+
+    def logs(self,job_id):
+        return self.client.call("/v1/jobs/"+identifier(job_id)+"/logs")

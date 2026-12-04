@@ -58,9 +58,12 @@ CREATE TABLE IF NOT EXISTS staged(attempt TEXT REFERENCES attempts(id), name TEX
 CREATE TABLE IF NOT EXISTS refs(job TEXT REFERENCES jobs(id),name TEXT NOT NULL,digest TEXT REFERENCES blobs(digest),size INTEGER NOT NULL,PRIMARY KEY(job,name));
 CREATE TABLE IF NOT EXISTS imported_blobs(digest TEXT PRIMARY KEY REFERENCES blobs(digest),size INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS resolved_inputs(job TEXT REFERENCES jobs(id),name TEXT NOT NULL,digest TEXT REFERENCES blobs(digest),size INTEGER NOT NULL,PRIMARY KEY(job,name));
+CREATE TABLE IF NOT EXISTS attempt_logs(attempt TEXT PRIMARY KEY REFERENCES attempts(id),text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS retry_deadlines(job TEXT PRIMARY KEY REFERENCES jobs(id),deadline INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY);
 INSERT OR IGNORE INTO schema_migrations VALUES(1);
 INSERT OR IGNORE INTO schema_migrations VALUES(2);
+INSERT OR IGNORE INTO schema_migrations VALUES(3);
 INSERT OR IGNORE INTO settings VALUES('paused','0');
 """
 
@@ -106,6 +109,11 @@ class Store:
                 c.execute("PRAGMA journal_mode=WAL")
                 c.executescript("BEGIN IMMEDIATE;"+SCHEMA+"COMMIT;")
             with self.tx() as c:
+                # A restart never inherits the preceding process's monotonic clock.
+                # Conservatively reapply the bounded generation backoff to waiting jobs.
+                c.execute("DELETE FROM retry_deadlines")
+                for j in c.execute("SELECT id,generation FROM jobs WHERE state='RETRY_WAIT'").fetchall():
+                    self._retry_deadline(c,j["id"],j["generation"])
                 for a in c.execute("SELECT * FROM attempts WHERE state IN ('OFFERED','STARTED','CANCEL_REQUESTED')").fetchall():
                     self._expire(c,a,"COORDINATOR_RESTART")
                 c.execute("UPDATE workers SET status='QUARANTINED' WHERE status IN ('ACTIVE','DRAIN')")
@@ -531,7 +539,7 @@ class Store:
             # Filter infeasible requests before the bounded result window.
             # JSON fields are validated on submission; never interpret them as SQL.
             c.create_function("grid_feasible",1,lambda raw:int(self._feasible(decoded(raw),i,reserved)),deterministic=True)
-            jobs=c.execute("SELECT * FROM jobs WHERE (state='QUEUED' OR (state='RETRY_WAIT' AND retry_ms<=?)) AND grid_feasible(spec)=1 ORDER BY (json_extract(spec,'$.priority')+MIN(200,MAX(0,(?-queued_ms)/1000))) DESC,seq,id LIMIT 512",(self.wall(),self.wall())).fetchall()
+            jobs=c.execute("SELECT * FROM jobs WHERE (state='QUEUED' OR (state='RETRY_WAIT' AND EXISTS (SELECT 1 FROM retry_deadlines WHERE retry_deadlines.job=jobs.id AND deadline<=?))) AND grid_feasible(spec)=1 ORDER BY (json_extract(spec,'$.priority')+MIN(200,MAX(0,(?-queued_ms)/1000))) DESC,seq,id LIMIT 512",(self.clock(),self.wall())).fetchall()
             for j in jobs:
                 spec=decoded(j["spec"])
                 if not self._feasible(spec,i,reserved):
@@ -540,6 +548,7 @@ class Store:
                 g=j["generation"]+1
                 deadline=self.clock()+self.lease_ms
                 c.execute("UPDATE jobs SET state='LEASED',generation=?,reason=NULL WHERE id=?",(g,j["id"]))
+                c.execute("DELETE FROM retry_deadlines WHERE job=?",(j["id"],))
                 c.execute("INSERT INTO attempts(id,job,worker,generation,state,deadline,wall_deadline) VALUES(?,?,?,?,?,?,?)",(a,j["id"],w,g,"OFFERED",deadline,self.wall()+self.lease_ms))
                 c.execute("INSERT INTO reservations VALUES(?,?,?,?,?)",(a,w,*(spec["resources"][k] for k in RESOURCES)))
                 self.event(c,"LEASE",j["id"],{"attempt":a,"generation":g,"worker":w})
@@ -615,6 +624,11 @@ class Store:
     def _release(self,c,a):
         c.execute("DELETE FROM reservations WHERE attempt=?",(a,))
 
+    def _retry_deadline(self,c,j,g):
+        delay=min(60000,1000*2**max(0,g-1))
+        c.execute("INSERT OR REPLACE INTO retry_deadlines VALUES(?,?)",(j,self.clock()+delay))
+        c.execute("UPDATE jobs SET retry_ms=? WHERE id=?",(self.wall()+delay,j))
+
     def _expire(self,c,a,reason):
         j=c.execute("SELECT * FROM jobs WHERE id=?",(a["job"],)).fetchone()
         spec=decoded(j["spec"])
@@ -629,6 +643,7 @@ class Store:
         self._release(c,a["id"])
         c.execute("UPDATE workers SET status='QUARANTINED' WHERE id=? AND status!='REVOKED'",(a["worker"],))
         c.execute("UPDATE jobs SET state=?,reason=?,retry_ms=?,termination_confirmed=? WHERE id=?",(state,reason,retry,confirmed,j["id"]))
+        if state=="RETRY_WAIT":self._retry_deadline(c,j["id"],j["generation"])
         self.event(c,"EXPIRE",j["id"],{"attempt":a["id"],"state":state,"reason":reason})
         self._propagate(c)
 
@@ -684,6 +699,7 @@ class Store:
             c.execute("UPDATE attempts SET state='FAILED',reason=? WHERE id=?",(reason,a))
             c.execute("UPDATE jobs SET state=?,reason=?,retry_ms=? WHERE id=?",(state,reason,self.wall()+min(60000,1000*2**(g-1)),row["job"]))
             self._release(c,a)
+            if state=="RETRY_WAIT":self._retry_deadline(c,row["job"],g)
             self.event(c,"FAIL",row["job"],{"attempt":a,"state":state,"reason":reason})
             self._propagate(c)
 
@@ -696,6 +712,22 @@ class Store:
             try: verify(self.root,row["digest"],row["size"])
             except (OSError,ContractError): failures.append(row["digest"])
         return {"checked":len(refs),"failures":failures,"ready":not failures}
+
+    def record_log(self,w,a,g,text,*,boot=None):
+        if type(text) is not str or len(text.encode("utf-8"))>8192:raise ContractError("log limit")
+        # Strip control characters except the ordinary text separators.
+        text="".join(ch for ch in text if ch in "\n\r\t" or ch.isprintable())
+        with self.tx() as c:
+            self._owned(c,w,a,g,("STARTED","CANCEL_REQUESTED"),boot)
+            old=c.execute("SELECT text FROM attempt_logs WHERE attempt=?",(a,)).fetchone()
+            if old and old[0]!=text:raise Conflict("different attempt log")
+            c.execute("INSERT OR IGNORE INTO attempt_logs VALUES(?,?)",(a,text))
+        return {"bytes":len(text.encode("utf-8"))}
+
+    def job_logs(self,j):
+        self.get(j)
+        with self.connection() as c:
+            return [dict(row) for row in c.execute("SELECT attempts.generation,attempts.id AS attempt,attempts.state,COALESCE(attempt_logs.text,'') AS text FROM attempts LEFT JOIN attempt_logs ON attempts.id=attempt_logs.attempt WHERE job=? ORDER BY generation",(j,))]
 
     def stage(self,w,a,g,logical,data,*,boot=None):
         import io

@@ -77,7 +77,7 @@ def main():
     jobs=cmd.add_parser("job").add_subparsers(dest="action",required=True)
     p=jobs.add_parser("submit");net(p);p.add_argument("spec");p.add_argument("--key",default=None)
     p=jobs.add_parser("list");net(p);p.add_argument("--after",type=int,default=0);p.add_argument("--limit",type=int,default=100);p.add_argument("--state");p.add_argument("--search")
-    for action in ("status","cancel","wait","clone","diagnostics"):
+    for action in ("status","cancel","wait","clone","diagnostics","logs"):
         p=jobs.add_parser(action);net(p);p.add_argument("job_id")
         if action=="wait":p.add_argument("--timeout",type=float,default=120)
         if action=="clone":p.add_argument("--key",required=True)
@@ -207,7 +207,7 @@ def main():
                     params={k:getattr(args,k) for k in ("after","limit","state","search") if getattr(args,k) is not None}
                     print_json(c.call("/v1/jobs?"+urlencode(params)))
                 elif args.action=="clone":print_json(c.call("/v1/jobs/"+args.job_id+"/clone",{},key=args.key))
-                elif args.action=="diagnostics":print_json(c.call("/v1/jobs/"+args.job_id+"/diagnostics"))
+                elif args.action in ("diagnostics","logs"):print_json(c.call("/v1/jobs/"+args.job_id+"/"+args.action))
                 elif args.action=="status":print_json(c.call("/v1/jobs/"+args.job_id))
                 elif args.action=="cancel":print_json(c.call("/v1/jobs/"+args.job_id+"/cancel",{}))
                 else:

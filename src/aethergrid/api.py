@@ -251,12 +251,15 @@ class Handler(BaseHTTPRequestHandler):
                     if body["boot"]!=boot:raise Forbidden("boot mismatch")
                     s.heartbeat(w,boot,body["inventory"])
                     return self.send_json(200,{"ok":True})
-                match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/(start|renew|complete|fail|canceled|uploads/(?:result\.json|frames\.zip|result\.bin))",path)
+                match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/(start|renew|complete|fail|canceled|log|uploads/(?:result\.json|frames\.zip|result\.bin))",path)
                 if not match: raise KeyError(path)
                 a,action=match.groups()
                 if action=="complete":
                     fields(body,("generation","manifest"))
                     result=s.complete(w,a,body["generation"],body["manifest"],boot=boot)
+                elif action=="log":
+                    fields(body,("generation","text"))
+                    result=s.record_log(w,a,body["generation"],body["text"],boot=boot)
                 elif action=="fail":
                     fields(body,("generation","reason","transient"))
                     result=s.fail(w,a,body["generation"],body["reason"],body["transient"],boot=boot)
@@ -285,6 +288,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif re.fullmatch(r"/v1/experiments/[0-9a-f]{64}",path):result=s.get_experiment(path.rsplit("/",1)[1])
                 elif path=="/v1/storage": result=s.storage_status()
                 elif path=="/v1/metrics": result=s.metrics()
+                elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}/logs",path):result=s.job_logs(path.split("/")[3])
                 elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}/diagnostics",path):result=s.job_diagnostics(path.split("/")[3])
                 elif path=="/v1/storage/gc-plan": result=s.gc_plan()
                 elif re.fullmatch(r"/v1/artifacts/[0-9a-f]{64}/raw",path):

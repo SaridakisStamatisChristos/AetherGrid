@@ -140,6 +140,10 @@ def work_loop(client,root,journal,boot,report,once,stop):
                 closing.close()
                 # Only clear the journal after local termination is confirmed.
                 journal.unlink()
+                log=cwd/"attempt.log"
+                if log.is_file() and not log.is_symlink() and log.stat().st_size<=8192 and time.monotonic()<deadline:
+                    try:call("log",text=log.read_bytes().decode("utf-8",errors="replace"))
+                    except (OSError,ApiError):pass
                 if canceled:
                     call("canceled")
                 elif code==0 and not guard_reason and not stopping() and time.monotonic()<deadline:

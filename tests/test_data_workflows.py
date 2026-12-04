@@ -58,6 +58,8 @@ def test_actual_data_workflows(live,tmp_path):
         script=Path(__file__).resolve().parents[1]/"examples"/"adapter_file_transform.py"
         subprocess.run([sys.executable,str(script),str(fixture),"--ca",str(tmp_path/"pki"/"ca.pem"),"--pin",op.pin,"--port",str(op.port),"--key","real-adapter","--out",str(output)],env=env,check=True,timeout=25)
         assert output.read_bytes()==raw.upper()
+        logs=op.call("/v1/jobs/"+second+"/logs")
+        assert "PROFILE file_transform" in logs[0]["text"] and "EXIT 0" in logs[0]["text"]
     finally:
         if proc.poll() is None:proc.kill();proc.wait(timeout=10)
 
