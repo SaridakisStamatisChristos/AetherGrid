@@ -68,3 +68,52 @@ def test_import_backup_and_unknown_input(tmp_path):
         restored=restore(tmp_path/"backup",tmp_path/"restored")
         assert verify(tmp_path/"restored",h,len(raw)).read_bytes()==raw
     finally:s.close()
+
+def test_input_scope_over_real_tls(live):
+    factory,admin,store=live;op=factory(admin)
+    raw=b"authorized";h=hashlib.sha256(raw).hexdigest()
+    foreign=b"other";k=hashlib.sha256(foreign).hexdigest()
+    for data,digest in ((raw,h),(foreign,k)):
+        op.upload("/v1/inputs",io.BytesIO(data),None,digest,len(data))
+    workers=[]
+    from aethergrid.profiles import installed_profiles
+    from test_store import inventory as fixture_inventory
+    for i in range(2):
+        inv=fixture_inventory();inv["profiles"]=["file_transform:1"]
+        inv["fingerprints"]={"file_transform:1":installed_profiles()["file_transform:1"]}
+        pair=op.call("/v1/enrollments",{"ttl_ms":60000})["token"]
+        en=factory(pair).call("/v1/workers/enroll",{"inventory":inv,"boot":"enroll"})
+        w=factory(en["credential"]);w.boot=f"w{i}"
+        w.call("/v1/workers/me/session/open",{"boot":w.boot,"inventory":inv})
+        workers.append(w)
+    w,other=workers
+    j=op.call("/v1/jobs",job("file_transform",{"operation":"reverse"},inputs=[{"name":"input.bin","digest":h,"size":len(raw)}]),key="scope")["job"]
+    a=w.call("/v1/workers/me/claim",{});attempt=a["attempt"];p="/v1/attempts/"+attempt
+    with pytest.raises(ApiError):w.download(h,io.BytesIO(),attempt=attempt,generation=1)
+    w.call(p+"/start",{"generation":1})
+    for actor,digest,gen in ((other,h,1),(w,k,1),(w,h,2)):
+        with pytest.raises(ApiError) as ex:actor.download(digest,io.BytesIO(),attempt=attempt,generation=gen)
+        assert ex.value.status==409
+    sink=io.BytesIO();assert w.download(h,sink,attempt=attempt,generation=1)==len(raw)
+    assert sink.getvalue()==raw
+    with pytest.raises(ApiError) as ex:w.upload("/v1/inputs",io.BytesIO(raw),None,h,len(raw))
+    assert ex.value.status==403
+    op.call("/v1/jobs/"+j+"/cancel",{})
+    with pytest.raises(ApiError):w.download(h,io.BytesIO(),attempt=attempt,generation=1)
+
+def test_local_input_edge_rollback(tmp_path):
+    s=Store(tmp_path)
+    try:
+        raw=b"fixture";h=hashlib.sha256(raw).hexdigest()
+        s.import_blob(io.BytesIO(raw),h,len(raw))
+        a=job("file_transform",{"operation":"ascii_upper"},inputs=[{"name":"input.bin","digest":h,"size":len(raw)}])
+        b=job("file_transform",{"operation":"reverse"},inputs=[{"name":"input.bin","digest":h,"size":len(raw)}])
+        b["inputs"]=[{"name":"input.bin","node":"first","output":"missing.bin"}]
+        with pytest.raises(ContractError):s.workflow([{"name":"first","spec":a,"after":[]},{"name":"second","spec":b,"after":["first"]}],"rollback")
+        assert s.list_jobs()==[]
+        b["inputs"][0]["output"]="result.bin"
+        result=s.workflow([{"name":"first","spec":a,"after":[]},{"name":"second","spec":b,"after":["first"]}],"rollback")
+        assert s.get(result["jobs"]["second"])["state"]=="BLOCKED"
+        s.cancel(result["jobs"]["first"])
+        assert s.get(result["jobs"]["second"])["state"]=="FAILED"
+    finally:s.close()
