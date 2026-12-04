@@ -6,7 +6,7 @@ name = "aethergrid"
 version = "0.1.0"
 description = "Owner-authorized local CPU computation"
 requires-python = ">=3.11,<3.13"
-dependencies = []
+dependencies = ["cryptography>=44,<47", "psutil>=6,<8"]
 [project.scripts]
 aethergrid = "aethergrid.cli:main"
 [project.optional-dependencies]

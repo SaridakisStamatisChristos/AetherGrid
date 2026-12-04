@@ -1,0 +1,199 @@
+"""Bounded TLS JSON development API. No browser sessions or arbitrary execution."""
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import ipaddress
+import json
+import re
+import ssl
+import threading
+import uuid
+from urllib.parse import urlsplit,parse_qs
+from .auth import Auth,Unauthorized,Forbidden
+from .domain import ContractError,Conflict,canonical,fields
+from .tls import server_context
+
+MAX_BODY=1_500_000
+
+class ApiServer(ThreadingHTTPServer):
+    daemon_threads=False
+    request_queue_size=16
+    def __init__(self,address,store,pki,*,listen_lan=False):
+        ip=ipaddress.ip_address(address[0])
+        if ip.version!=4 or (not ip.is_loopback and (not listen_lan or not any(ip in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")))):
+            raise ValueError("explicit private IPv4 LAN bind required")
+        self.store=store
+        self.auth=Auth(store)
+        self.context=server_context(pki)
+        self.slots=threading.BoundedSemaphore(16)
+        super().__init__(address,Handler)
+        self.host_header=f"{address[0]}:{self.server_port}"
+
+    def get_request(self):
+        sock,addr=super().get_request()
+        sock.settimeout(3)
+        return sock,addr
+
+    def process_request(self,request,client_address):
+        if not self.slots.acquire(blocking=False):
+            request.close()
+            return
+        try:
+            super().process_request(request,client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self,request,client_address):
+        try:
+            try:
+                request=self.context.wrap_socket(request,server_side=True)
+            except (OSError,ssl.SSLError):
+                request.close()
+                return
+            super().process_request_thread(request,client_address)
+        finally:
+            self.slots.release()
+
+    def handle_error(self,request,client_address):
+        # Never dump authorization headers or attacker-controlled request data.
+        pass
+
+class Handler(BaseHTTPRequestHandler):
+    server_version="AetherGrid"
+    sys_version=""
+    def log_message(self,*args): pass
+    def send_json(self,status,payload):
+        raw=json.dumps(payload,allow_nan=False,separators=(",",":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(raw)))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Connection","close")
+        self.end_headers()
+        self.wfile.write(raw)
+        self.close_connection=True
+
+    def bearer(self):
+        v=self.headers.get("Authorization","")
+        if not v.startswith("Bearer "):
+            raise Unauthorized("bearer credential required")
+        return v[7:]
+
+    def actor(self,role):
+        return self.server.auth.authenticate(self.bearer(),role)
+
+    def body(self):
+        if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Type")!="application/json":
+            raise ContractError("JSON content length required")
+        lengths=self.headers.get_all("Content-Length",[])
+        if len(lengths)!=1 or not lengths[0].isdigit():
+            raise ContractError("invalid content length")
+        n=int(lengths[0])
+        if n>MAX_BODY:
+            raise OverflowError()
+        data=self.rfile.read(n)
+        if len(data)!=n:
+            raise ContractError("truncated request")
+        def unique(pairs):
+            obj={}
+            for k,v in pairs:
+                if k in obj: raise ContractError("duplicate JSON field")
+                obj[k]=v
+            return obj
+        def invalid(value): raise ContractError("nonfinite JSON")
+        return json.loads(data,object_pairs_hook=unique,parse_constant=invalid)
+
+    def do_GET(self): self.run_request(False)
+    def do_POST(self): self.run_request(True)
+
+    def run_request(self,post):
+        try:
+            if self.headers.get_all("Host")!=[self.server.host_header]:
+                raise Forbidden("invalid host")
+            if self.headers.get("Origin") is not None or self.headers.get("Cookie") is not None:
+                raise Forbidden("browser access not enabled in this API phase")
+            p=urlsplit(self.path)
+            if p.scheme or p.netloc or p.fragment:
+                raise ContractError("invalid request target")
+            path=p.path
+            s=self.server.store
+            auth=self.server.auth
+            if not post and path=="/healthz":
+                return self.send_json(200,{"alive":True})
+            if post and path=="/v1/workers/enroll":
+                body=fields(self.body(),("inventory","boot"))
+                return self.send_json(201,auth.enroll(self.bearer(),body["inventory"],body["boot"]))
+            if path.startswith("/v1/workers/me/") or path.startswith("/v1/attempts/"):
+                w=self.actor("worker")
+                if not post: raise KeyError(path)
+                body=self.body()
+                if path=="/v1/workers/me/claim":
+                    fields(body,())
+                    return self.send_json(200,s.claim(w))
+                if path=="/v1/workers/me/heartbeat":
+                    fields(body,("inventory","boot"))
+                    s.heartbeat(w,body["boot"],body["inventory"])
+                    return self.send_json(200,{"ok":True})
+                match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/(start|renew|complete|fail|canceled|uploads/result\.json)",path)
+                if not match: raise KeyError(path)
+                a,action=match.groups()
+                if action=="complete":
+                    fields(body,("generation","manifest"))
+                    result=s.complete(w,a,body["generation"],body["manifest"])
+                elif action=="fail":
+                    fields(body,("generation","reason","transient"))
+                    result=s.fail(w,a,body["generation"],body["reason"],body["transient"])
+                elif action=="uploads/result.json":
+                    import base64,binascii
+                    fields(body,("generation","base64"))
+                    if type(body["base64"]) is not str: raise ContractError("invalid upload")
+                    try: data=base64.b64decode(body["base64"],validate=True)
+                    except (ValueError,binascii.Error): raise ContractError("invalid upload")
+                    result=s.stage(w,a,body["generation"],"result.json",data)
+                else:
+                    fields(body,("generation",))
+                    result={"start":s.start,"renew":s.renew,"canceled":s.canceled}[action](w,a,body["generation"])
+                return self.send_json(200,result if result is not None else {"ok":True})
+            self.actor("operator")
+            if not post:
+                if path=="/v1/ready":
+                    with s.connection() as c: c.execute("SELECT 1 FROM schema_migrations").fetchone()
+                    result={"ready":True,"scope":"database-only"}
+                elif path=="/v1/workers": result=s.list_workers()
+                elif path in ("/v1/jobs","/v1/events"):
+                    q=parse_qs(p.query,strict_parsing=True)
+                    if set(q)-{"after","limit"} or any(len(v)!=1 for v in q.values()): raise ContractError("invalid pagination")
+                    after=int(q.get("after",["0"])[0]); limit=int(q.get("limit",["100"])[0])
+                    result=(s.list_jobs if path.endswith("jobs") else s.events)(after,limit)
+                elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}",path): result=s.get(path.rsplit("/",1)[1])
+                else: raise KeyError(path)
+                return self.send_json(200,result)
+            body=self.body()
+            if path=="/v1/enrollments":
+                fields(body,("ttl_ms",))
+                result={"token":auth.pairing(body["ttl_ms"])}
+            elif path=="/v1/jobs":
+                result={"job":s.submit(body,self.headers.get("Idempotency-Key",""))}
+            elif path=="/v1/workflows":
+                fields(body,("nodes",))
+                result=s.workflow(body["nodes"],self.headers.get("Idempotency-Key",""))
+            elif path in ("/v1/scheduler/pause","/v1/scheduler/resume"):
+                fields(body,())
+                s.pause(path.endswith("pause")); result={"ok":True}
+            elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}/cancel",path):
+                fields(body,())
+                result={"state":s.cancel(path.split("/")[3])}
+            elif re.fullmatch(r"/v1/workers/[0-9a-f-]{36}/(drain|resume|revoke)",path):
+                fields(body,())
+                result={"status":s.worker_control(path.split("/")[3],path.split("/")[4])}
+            else: raise KeyError(path)
+            return self.send_json(200,result)
+        except Unauthorized: status,code=401,"UNAUTHORIZED"
+        except Forbidden: status,code=403,"FORBIDDEN"
+        except Conflict: status,code=409,"CONFLICT"
+        except KeyError: status,code=404,"NOT_FOUND"
+        except OverflowError: status,code=413,"TOO_LARGE"
+        except (ValueError,TypeError,RecursionError): status,code=422,"INVALID_CONTRACT"
+        except (OSError,TimeoutError): status,code=503,"UNAVAILABLE"
+        except Exception: status,code=500,"INTERNAL"
+        self.send_json(status,{"code":code,"message":code,"request_id":str(uuid.uuid4()),"details":{}})
