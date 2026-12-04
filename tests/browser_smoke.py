@@ -50,6 +50,11 @@ def main():
                 page.get_by_role("button",name="Nodes",exact=True).click()
                 page.get_by_role("heading",name="Worker inventory").wait_for()
                 assert page.locator("tbody tr").count()==2
+                assert page.get_by_text("RAM MiB / free disk MiB").is_visible()
+                page.get_by_role("button",name="Drain",exact=True).first.click()
+                page.get_by_text("DRAIN · fresh",exact=False).first.wait_for()
+                page.get_by_role("button",name="Resume",exact=True).first.click()
+                page.get_by_text("ACTIVE · fresh",exact=False).first.wait_for()
                 page.screenshot(path=str(out/"02-nodes.png"),full_page=True)
                 page.get_by_role("button",name="Experiments",exact=True).click()
                 page.get_by_role("heading",name="Scientific experiments").wait_for()
@@ -62,6 +67,8 @@ def main():
                     if len(rows)==5 and all(x["state"]=="SUCCEEDED" for x in rows):break
                     time.sleep(.2)
                 assert len(rows)==5 and all(x["state"]=="SUCCEEDED" for x in rows)
+                page.get_by_role("textbox",name="Search job name").fill("pi_reduce")
+                page.get_by_role("button",name="Apply filters").click()
                 page.get_by_role("button",name="pi_reduce",exact=True).click()
                 page.get_by_role("button",name="Download verified output").wait_for()
                 page.screenshot(path=str(out/"04-job-detail.png"),full_page=True)
