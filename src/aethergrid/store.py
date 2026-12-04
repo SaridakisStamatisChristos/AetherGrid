@@ -406,8 +406,10 @@ class Store:
             i=decoded(row["inventory"])
             sums=c.execute("SELECT COALESCE(SUM(cpu_slots),0),COALESCE(SUM(memory_mib),0),COALESCE(SUM(scratch_mib),0) FROM reservations WHERE worker=?",(w,)).fetchone()
             reserved=dict(zip(RESOURCES,sums))
-            # Bounded deterministic candidate window. Priority aging uses durable wall time.
-            jobs=c.execute("SELECT * FROM jobs WHERE state='QUEUED' OR (state='RETRY_WAIT' AND retry_ms<=?) ORDER BY (json_extract(spec,'$.priority')+MIN(200,MAX(0,(?-queued_ms)/1000))) DESC,seq,id LIMIT 512",(self.wall(),self.wall())).fetchall()
+            # Filter infeasible requests before the bounded result window.
+            # JSON fields are validated on submission; never interpret them as SQL.
+            c.create_function("grid_feasible",1,lambda raw:int(self._feasible(decoded(raw),i,reserved)),deterministic=True)
+            jobs=c.execute("SELECT * FROM jobs WHERE (state='QUEUED' OR (state='RETRY_WAIT' AND retry_ms<=?)) AND grid_feasible(spec)=1 ORDER BY (json_extract(spec,'$.priority')+MIN(200,MAX(0,(?-queued_ms)/1000))) DESC,seq,id LIMIT 512",(self.wall(),self.wall())).fetchall()
             for j in jobs:
                 spec=decoded(j["spec"])
                 if not self._feasible(spec,i,reserved):
