@@ -164,6 +164,7 @@ def validate_job(value):
     return json.loads(canonical(value))
 
 def job(profile="monte_carlo_pi", parameters=None, **changes):
+    if not isinstance(profile,str) or profile not in PROFILE_OUTPUT:raise ContractError("unapproved profile")
     base = dict(schema_version=1, name=profile, profile={"id":profile,"version":"1"},
         parameters=parameters if parameters is not None else {"seed":42,"start":0,"count":100},
         resources={"cpu_slots":1,"memory_mib":128,"scratch_mib":64},

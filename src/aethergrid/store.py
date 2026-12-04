@@ -204,7 +204,7 @@ class Store:
                 raise ContractError("duplicate node")
             after=strings(node["after"])
             raw=node["spec"]
-            if type(raw) is not dict or raw.get("dependencies")!=[]:raise ContractError("use workflow after edges")
+            if type(raw) is not dict or "inputs" not in raw or type(raw["inputs"]) is not list or raw.get("dependencies")!=[]:raise ContractError("use workflow after edges")
             # Validate local references using temporary UUIDs, then bind real IDs in transaction.
             temp={label:uid() for label in after}
             spec=self._bind_workflow_spec(raw,temp,after)

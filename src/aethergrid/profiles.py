@@ -7,7 +7,7 @@ from .domain import PROFILE_OUTPUT,canonical
 @lru_cache(maxsize=1)
 def fingerprints():
     root=Path(__file__).parent
-    common=("domain.py","science.py","child.py")
+    common=("domain.py","science.py","child.py","profiles.py")
     hashes={}
     for profile in sorted(PROFILE_OUTPUT):
         files=common+("render.py",) if profile=="render_frames" else common
