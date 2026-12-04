@@ -14,7 +14,12 @@ def record_child(path,pid,attempt,generation,boot):
     tmp=path.with_name(".journal-"+uuid.uuid4().hex)
     try:
         write_private(tmp,canonical(record))
-        os.replace(tmp,path)
+        import time
+        for attempt_no in range(3):
+            try:os.replace(tmp,path);break
+            except PermissionError:
+                if attempt_no==2:raise
+                time.sleep(.05)
     finally:
         if tmp.exists():tmp.unlink()
 

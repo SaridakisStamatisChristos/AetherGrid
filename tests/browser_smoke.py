@@ -42,6 +42,7 @@ def main():
                 # Production clients use verified CA and fingerprint; HTTP client above validates both.
                 ctx=browser.new_context(ignore_https_errors=True,viewport={"width":1280,"height":720},accept_downloads=True)
                 page=ctx.new_page()
+                page.on("dialog",lambda dialog:dialog.accept())
                 page.goto(endpoint)
                 page.locator("#credential").fill(admin)
                 page.get_by_role("button",name="Connect",exact=True).click()
@@ -59,6 +60,8 @@ def main():
                 page.get_by_role("button",name="Experiments",exact=True).click()
                 page.get_by_role("heading",name="Scientific experiments").wait_for()
                 page.screenshot(path=str(out/"03-experiment-form.png"),full_page=True)
+                page.get_by_role("button",name="Preview DAG").click()
+                page.locator("#experiment-preview svg").wait_for()
                 page.get_by_role("button",name="Submit workflow").click()
                 page.get_by_role("heading",name="Job monitor").wait_for()
                 deadline=time.monotonic()+30
@@ -81,6 +84,32 @@ def main():
                 page.locator("#experiment-detail pre").wait_for()
                 assert '"count": 100000' in page.locator("#experiment-detail pre").inner_text()
                 page.screenshot(path=str(out/"06-experiment-result.png"),full_page=True)
+                with page.expect_download() as exported:
+                    page.get_by_role("button",name="Export CSV",exact=True).click()
+                csv_path=Path(exported.value.path())
+                assert csv_path.read_text().splitlines()[0]=="count,hits,numerator,denominator,decimal"
+                assert csv_path.read_text().splitlines()[1].startswith("100000,")
+                page.get_by_role("button",name="Operations",exact=True).click()
+                page.get_by_role("heading",name="Operations",exact=True).wait_for()
+                page.get_by_role("button",name="Pause dispatch").click()
+                page.get_by_text("Schema",exact=False).first.wait_for()
+                assert op.call("/v1/metrics")["paused"] is True
+                page.get_by_role("button",name="Jobs",exact=True).click()
+                page.get_by_role("button",name="pi_reduce",exact=True).click()
+                page.get_by_role("button",name="Clone job").click()
+                page.get_by_role("button",name="Cancel",exact=True).last.click()
+                deadline=time.monotonic()+10
+                while time.monotonic()<deadline:
+                    if any(j["state"]=="CANCELED" for j in op.call("/v1/jobs")):break
+                    time.sleep(.1)
+                assert any(j["state"]=="CANCELED" for j in op.call("/v1/jobs"))
+                page.get_by_role("button",name="Operations",exact=True).click()
+                page.get_by_role("button",name="Resume dispatch").click()
+                assert op.call("/v1/metrics")["paused"] is False
+                page.get_by_role("button",name="Light / dark").click()
+                page.get_by_role("button",name="Overview",exact=True).click()
+                page.get_by_role("heading",name="Grid overview").wait_for()
+                page.screenshot(path=str(out/"07-light.png"),full_page=True)
                 page.set_viewport_size({"width":390,"height":844})
                 page.get_by_role("button",name="Overview",exact=True).click()
                 page.get_by_role("heading",name="Grid overview").wait_for()

@@ -346,6 +346,8 @@ class Handler(BaseHTTPRequestHandler):
                 result=s.gc_collect(body["digests"],body["confirmed"])
             elif path=="/v1/jobs":
                 result={"job":s.submit(body,self.headers.get("Idempotency-Key",""))}
+            elif path=="/v1/experiments/preview":
+                result=s.preview_experiment(body)
             elif path=="/v1/experiments":
                 result=s.submit_experiment(body)
             elif path=="/v1/workflows":

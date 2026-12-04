@@ -257,6 +257,18 @@ class Store:
             self.event(c,"WORKFLOW",wid,{"jobs":ids})
             return {"id":wid,"jobs":ids}
 
+    def preview_experiment(self,spec):
+        from .experiments import plan_pi
+        manifest,nodes=plan_pi(spec)
+        workers=self.list_workers()
+        # Validate a reducer spec with synthetic UUID bindings for the preview.
+        reduction=nodes[-1];ids={n:uid() for n in reduction["after"]}
+        reducer=validate_job(self._bind_workflow_spec(reduction["spec"],ids,reduction["after"]))
+        shard=nodes[0]["spec"]
+        compatible=[w["id"] for w in workers if w["fresh"] and w["status"]=="ACTIVE" and self._compatible_capacity(shard,w["inventory"])]
+        reducers=[w["id"] for w in workers if w["fresh"] and w["status"]=="ACTIVE" and self._compatible_capacity(reducer,w["inventory"])]
+        return {"manifest":manifest,"shard_capable_workers":compatible,"reducer_capable_workers":reducers,"note":"fresh installed-profile and configured-capacity snapshot; not a scheduling guarantee"}
+
     def submit_experiment(self,spec):
         from .experiments import plan_pi
         manifest,nodes=plan_pi(spec)
