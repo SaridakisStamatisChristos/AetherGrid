@@ -812,9 +812,8 @@ class Store:
     def complete(self,w,a,g,manifest,*,boot=None):
         from .cas import verify
         integer(g,1,2**31-1)
-        if type(manifest) is not dict or set(manifest)!={"name","digest","size"}:
-            raise ContractError("invalid manifest")
-        name(manifest["name"]); sha(manifest["digest"]); integer(manifest["size"],0,1048576)
+        from .release_contract import output
+        manifest=output(manifest)
         with self.connection() as c:
             if boot is not None:self._session(c,w,boot)
             previous=c.execute("SELECT * FROM attempts WHERE id=?",(a,)).fetchone()

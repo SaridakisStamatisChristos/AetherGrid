@@ -1,0 +1,9 @@
+include README.md
+include requirements*.lock
+include AGENTS.md
+include CHANGELOG.md
+include THIRD_PARTY_NOTICES.md
+recursive-include docs *.md *.json
+recursive-include examples *.json *.py
+recursive-include scripts *.sh *.ps1 *.py
+recursive-include tests *.py

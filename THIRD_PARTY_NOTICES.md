@@ -1,0 +1,3 @@
+# Third-party notices and distribution scope
+
+Runtime dependencies: cryptography, cffi, pycparser and psutil, pinned in requirements.lock. Test/build packages are in separate locks. Optional FFmpeg and browser tooling are separately installed, not bundled by AetherGrid. The qualification workflow records installed distribution metadata and copies available license files into each platform/Python artifact. Consult the actual generated inventories for versions and notices. No external Aether repository code is bundled. No project license grant has been selected by the owner; do not infer an open-source distribution license from public repository visibility.
