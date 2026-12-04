@@ -7,6 +7,7 @@
 ![Windows / Ubuntu](https://img.shields.io/badge/OS-Windows%20%7C%20Ubuntu-4472a1)
 ![Local first](https://img.shields.io/badge/Execution-local%20first-147a72)
 ![Version](https://img.shields.io/badge/Version-0.1.0-64748b)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 **Turn authorized computers into a private computational laboratory.**
 
@@ -262,7 +263,7 @@ Simplified lifecycle: DAG dependencies may block jobs; retry policy and generati
 | Capacity | 100 / 1,000 / 10,000 queue sizes, real 1 / 2 / 4-worker processes |
 | Assurance | Independent bounded reference model, transaction fault injection, real lost responses, process kill, coordinator restart, cross-worker authorization, cancellation races |
 
-The Ubuntu Python 3.11 clean-installed package suite reported **311 passing tests**. Artifacts contain wheel/sdist, dependency notices and test reports. The owner approved the merge of the qualified implementation, not a separate release tag or distribution license.
+The Ubuntu Python 3.11 clean-installed package suite reported **311 passing tests**. Artifacts contain wheel/sdist, dependency notices and test reports. The owner approved the merge of the qualified implementation and subsequently delegated selection of the project license. A release tag has not been published.
 
 ## Repository layout
 
@@ -299,7 +300,7 @@ A–F is the owner-approved baseline. GPU execution, broader rendering workloads
 
 ## License
 
-No project license grant has been selected. Public repository visibility does not grant permission to redistribute or reuse the code beyond applicable law and GitHub's terms. Dependency notices are separate.
+AetherGrid is licensed under the [Apache License, Version 2.0](LICENSE) (SPDX: `Apache-2.0`). Commercial and noncommercial use, modification and redistribution are permitted subject to the license terms, including preservation of applicable notices and the explicit patent grant and termination provisions. Third-party dependencies retain their respective licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
 <div align="center">
 

@@ -10,3 +10,5 @@
 - Release qualification evidence and limitations tracked in docs/evidence.md. This is not a verified v1.0 release.
 
 - Worker-side video assembly with validated immutable frame inputs; typed response schemas; aggregate DB/log/retained-job controls; bounded native output; safe replay of lost offers; positive cleanup journal; expanded installed CLI and browser verification.
+
+- Licensed the project under Apache-2.0 at the owner's direction; distribution metadata and documentation updated without changing runtime behavior.
