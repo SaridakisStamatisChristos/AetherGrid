@@ -22,6 +22,9 @@ def assert_contrast(page):
         const get=k=>s.getPropertyValue(k).trim();
         return [['--fg','--bg'],['--fg','--panel'],['--muted','--panel'],['--muted','--bg'],['--fg','--button'],['--accent','--button'],['--danger','--bg']].map(([a,b])=>[get(a),get(b)]);}""")
     def luminance(hex_color):
+        if len(hex_color)==4 and hex_color.startswith("#"):
+            hex_color="#"+ "".join(c*2 for c in hex_color[1:])
+        assert len(hex_color)==7 and hex_color.startswith("#"),hex_color
         rgb=[int(hex_color[i:i+2],16)/255 for i in (1,3,5)]
         c=[x/12.92 if x<=.04045 else ((x+.055)/1.055)**2.4 for x in rgb]
         return sum(x*y for x,y in zip(c,(.2126,.7152,.0722)))

@@ -1,4 +1,4 @@
-# Final A-F implementation closure checkpoint; qualify the exact revision.
+# Final A-F implementation closure checkpoint; include repaired palette contrast checker.
 name: Release qualification
 on:
   workflow_dispatch:

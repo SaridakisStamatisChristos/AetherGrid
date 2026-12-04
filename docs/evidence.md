@@ -183,3 +183,5 @@ Baseline `86ad859aec3282acc1e992ce5418f4bbc3eabe17` passed [all six release jobs
 | d8aab6fa | Concurrent submit/diamond/cancel-complete, canceled frame-range publication, visual accessibility improvements, larger bounded workflow manifest, operator-side safe process invocation. [Render](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47306248033) passed. Other scoped checks pending when drafting this entry. |
 
 Consolidated revision adds typed core domain/science checks, keyboard-scrollable tables and updated documentation. Full qualification is triggered again. Residual trust/operational restrictions are explicitly recorded in release-checklist.md and adversarial-review.md. No third-party audit or LAN test is claimed. No merge or license grant.
+
+Visual test run 47306247976 exposed shorthand CSS hex parsing (#fff), not a passing contrast measurement. Repair expands three-digit hex before measuring all original palette pairs; no contrast assertion is removed. Core, worker portability and render at d8aab6fa passed. Final matrix rerun on repaired head.
