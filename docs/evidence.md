@@ -61,3 +61,29 @@ All V01–V17 acceptance obligations are still subject to the master specificati
 ## Continuation order
 
 First reconcile latest CI and fix actual render/browser failures. Then prioritize A/B safety and lifecycle closure (boot/session ownership, resource quota and monotonic authority, cross-worker authorization, fault tests), C storage/reducer/provenance, D usability, E adapters/operational tutorials, F independent model and final matrix. Do not start G–L. Do not merge this draft until hard gates close.
+
+## Closure I — reliability checkpoint
+
+This append supersedes only the named missing evidence above; it does not mark entire gates complete.
+
+- `4c1ca01fd41c54b30f756fbe98889d2df38fd1cf`: all five scoped runs completed successfully after Node 24 migration. [Actual distributed render](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47292977848), artifact 15820426857; [browser](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47292977907), [Windows/Ubuntu workers](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47292977842). Video evidence is now observed; physical LAN remains unverified.
+- `63a9e440` / `cc35ecaa`: adversarial clone test exposed missing boot fencing at the start endpoint. Core red; repaired without weakening test in `513396bc`.
+- `513396bcc8383f8b0374bcd9950b7850518331ec`: [core](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47293634202), [browser](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47293634117), [Windows/Ubuntu](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47293634063) pass. Per-process boot session, local lock, explicit operator reconciliation, physical CAS quota and transactional pending-job quota.
+- `44eedd18459c97d11795e19e19c3a262e2d55468`: [core](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47293726381) and [portability](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47293726328) pass. Real HTTPS expiry/cross-worker/restart test with two expired generations and one accepted result.
+- `ce25d55b42eab9d0cd2ad9ffc61feffa07ae8e3e`: [core](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47293901721), [browser](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47293896004), [portability](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47293895911) pass. GC preview protects accepted and active blobs; no deletion enabled.
+- `e4f2a5e1ce1907c3c7f703fce982738f28a7d4f0`: [core](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47294011099), [portability](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47294011018) pass. Actual worker process kill, expiry and quarantine; controlled SIGINT/SIGTERM handling implemented (not independently tested for every platform).
+- `22d9301cea9d5cbf5524ab8415225acee7b682b5`: [core](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47294109300) and [portability](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47294103770) pass. Pairing expiry, rate limit and transient classification tests. Rate limit is bounded per-source fixed window, not a DoS guarantee.
+- `649ab6f153380e8c12faded82624145e15db8f50`: actual endpoint disconnect test and cleanup ownership fix. Observed runs at checkpoint:
+- [Scoped development 47294230849](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47294230849): success.
+- [Scoped development 47294222643](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47294222643): success.
+- [Scoped worker portability 47294222642](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47294222642): success.
+
+### Residual Closure I requirements
+
+- A3 scheduler: large-job hold, fairness under bounded scan, diagnostic reason and runtime profile fingerprint.
+- A4/B3/B4: full process-grandchild termination and identity-safe orphan reconciliation; manual attestation currently required. Lost completion/start reply handling and monotonic retry timing across clock changes remain incomplete. Verify disconnect results and fix failures before claiming the gate. No hard RAM/disk isolation claim.
+- B2: Windows private ACLs, wrong-SAN test, broader HTTP and filesystem adversarial cases, redaction of ephemeral test credentials on failure. Pairing expiry and cross-worker/clone fencing now tested.
+- C1/C4: streaming transfer with declared size/digest, reparse-point handling, ENOSPC/fault injection, actual controlled GC with retention and recheck, durable backup finalization. Current aggregate quota covers only CAS files, not DB/logs.
+- B5: built-package install on both platforms, Unicode paths, complete graceful stop/restart verification. No physical LAN verification yet.
+
+Closure II and III still open. Keep PR #1 draft. Do not merge; no G–L work.

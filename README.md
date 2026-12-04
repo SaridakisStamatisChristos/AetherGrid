@@ -25,14 +25,14 @@ flowchart LR
 - Real child processes, CPU/memory/scratch admission and local lease watchdog.
 - Operator CLI, browser login, dashboard, job history and verified artifact download.
 - Snapshot/restore with new trust credentials.
-- CPU frame range fixture and validated FFmpeg assembly (latest end-to-end video evidence pending at this checkpoint).
+- CPU frame range fixture and validated FFmpeg assembly; actual distributed video evidence passed at 4c1ca01.
 
 ## Evidence
 
 - [33-test core run](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47291813681) at a8c91e9295f09956f3fdb622a69e6179b071e030.
 - [Windows and Ubuntu worker integration](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47290699321) at a1cc99355b5127328d1400224131b43d1e63a508.
 - [Real browser screenshots](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47291504030) at 2aeebd9ae7286883420759a65bea790056f6d0a5 (artifact: real-dashboard-screenshots).
-- [Current render workflow](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47291806409) and [browser rerun](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47291806780).
+- [Successful distributed MP4 workflow](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47292977848) and [browser rerun](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47292977907).
 - [Draft PR #1](https://github.com/SaridakisStamatisChristos/AetherGrid/pull/1).
 
 These are process-level distributed tests on CI hosts, not physical-LAN deployment evidence. Earlier runs do not certify later revisions.
@@ -62,3 +62,5 @@ Use [operator runbook](docs/operations.md) for a loopback development run. Produ
 ## Boundaries
 
 No arbitrary remote shell, uploaded executable execution, automatic discovery or remote installation. No hostile-code sandbox, GPU support, exactly-once computation or verified physical-LAN claim. Do not expose this development candidate to public networks. G–L remain untouched.
+
+Closure I adds per-process worker sessions, clone fencing, operator reconciliation, storage and queue quotas, GC preview and fault tests. See the acceptance ledger for exact evidence and remaining gaps.
