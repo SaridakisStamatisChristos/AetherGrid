@@ -19,7 +19,9 @@ flowchart LR
 
 ## Current working surfaces
 
-- Typed scientific jobs, deterministic indexed Monte Carlo and grid search.
+- Five approved profiles: indexed Monte Carlo, grid search, frame rendering, binary transformation and exact-rational pi reduction.
+- Immutable input imports, upstream dependencies, durable canonical scientific experiments and verified result provenance.
+- Operator Python SDK, runnable adapter fixture, experiment CSV output and rendering CLI.
 - Atomic workflows, transactional reservations, generation fencing and bounded retry.
 - Private CA, server certificate pinning, one-time pairing and scoped worker credentials.
 - Real child processes, CPU/memory/scratch admission and local lease watchdog.
@@ -64,3 +66,5 @@ Use [operator runbook](docs/operations.md) for a loopback development run. Produ
 No arbitrary remote shell, uploaded executable execution, automatic discovery or remote installation. No hostile-code sandbox, GPU support, exactly-once computation or verified physical-LAN claim. Do not expose this development candidate to public networks. G–L remain untouched.
 
 Closure I adds per-process worker sessions, clone fencing, operator reconciliation, storage and queue quotas, GC preview and fault tests. See the acceptance ledger for exact evidence and remaining gaps.
+
+Closure II introduces immutable inputs, a real distributed reducer, durable experiment manifests and a Python operator SDK. See [adapter contracts](docs/adapters.md) and [updated runbook](docs/operations.md). Actual sibling integration is future work.
