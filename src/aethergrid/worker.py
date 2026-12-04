@@ -118,8 +118,8 @@ def work_loop(client,root,journal,boot,report,once,stop):
                         completed=True
                 elif not stopping():
                     call("fail",reason="CHILD_FAILED",transient=False)
-            except (OSError,ApiError):
-                if once: raise
+            except (OSError,ApiError) as exc:
+                if once or isinstance(exc,ApiError) and exc.status in (401,403,409): raise
             finally:
                 if guard is not None:
                     guard.close()

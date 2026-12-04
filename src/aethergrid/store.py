@@ -390,7 +390,9 @@ class Store:
         with self.tx() as c:
             self._reap(c)
             row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()
-            if boot is not None:self._session(c,w,boot,active=True)
+            if boot is not None:
+                self._session(c,w,boot,active=True)
+                if c.execute("SELECT 1 FROM reservations WHERE worker=? LIMIT 1",(w,)).fetchone():return None
             if not row or row["boot"]=="idle" or row["status"]!="ACTIVE" or self.clock()-row["heartbeat"]>=self.freshness_ms:
                 return None
             if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1":
