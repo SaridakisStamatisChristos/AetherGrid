@@ -1,0 +1,36 @@
+name: Preserve qualified README media
+# One-time, pinned documentation import; no executable artifact is run.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/preserve-readme-media.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  preserve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: integrated-media-evidence
+          run-id: 47306803311
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/qualified-media
+      - name: Preserve only reviewed documentation images
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p docs/readme-assets
+          for name in 01-overview 02-nodes 03-experiment-form 04-job-detail 05-mobile 06-experiment-result 07-light 08-failed-dependency; do
+            install -m 644 "$RUNNER_TEMP/qualified-media/screenshots/$name.png" "docs/readme-assets/$name.png"
+          done
+          install -m 644 "$RUNNER_TEMP/qualified-media/render/sample-frame.png" docs/readme-assets/sample-frame.png
+          git add docs/readme-assets/*.png
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: preserve genuine final qualification screenshots and render frame"
+          git push origin HEAD:main
