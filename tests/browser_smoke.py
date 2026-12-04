@@ -91,25 +91,45 @@ def main():
                 assert csv_path.read_text().splitlines()[1].startswith("100000,")
                 page.get_by_role("button",name="Operations",exact=True).click()
                 page.get_by_role("heading",name="Operations",exact=True).wait_for()
-                page.get_by_role("button",name="Pause dispatch").click()
-                page.get_by_text("Schema",exact=False).first.wait_for()
+                with page.expect_response(lambda response:response.url.endswith("/v1/scheduler/pause") and response.status==200):
+                    page.get_by_role("button",name="Pause dispatch").click()
+                page.get_by_text("· paused",exact=False).wait_for()
                 assert op.call("/v1/metrics")["paused"] is True
                 page.get_by_role("button",name="Jobs",exact=True).click()
                 page.get_by_role("button",name="pi_reduce",exact=True).click()
-                page.get_by_role("button",name="Clone job").click()
+                with page.expect_response(lambda response:response.url.endswith("/clone") and response.status==200):
+                    page.get_by_role("button",name="Clone job").click()
                 page.get_by_role("button",name="Cancel",exact=True).last.click()
                 deadline=time.monotonic()+10
                 while time.monotonic()<deadline:
                     if any(j["state"]=="CANCELED" for j in op.call("/v1/jobs")):break
                     time.sleep(.1)
                 assert any(j["state"]=="CANCELED" for j in op.call("/v1/jobs"))
+                # Real failed dependency, not invented frontend state.
+                parent=op.call("/v1/jobs",job(name="failure-parent"),key="failure-parent")["job"]
+                failed=op.call("/v1/jobs",job(name="failure-child",dependencies=[parent]),key="failure-child")["job"]
+                op.call("/v1/jobs/"+parent+"/cancel",{})
+                page.get_by_role("textbox",name="Search job name").fill("failure-child")
+                page.get_by_role("button",name="Apply filters").click()
+                page.get_by_role("button",name="failure-child",exact=True).click()
+                page.get_by_role("heading",name="failure-child · FAILED").wait_for()
+                assert op.call("/v1/jobs/"+failed)["reason"]=="DEPENDENCY_FAILURE"
+                page.screenshot(path=str(out/"08-failed-dependency.png"),full_page=True)
                 page.get_by_role("button",name="Operations",exact=True).click()
-                page.get_by_role("button",name="Resume dispatch").click()
+                with page.expect_response(lambda response:response.url.endswith("/v1/scheduler/resume") and response.status==200):
+                    page.get_by_role("button",name="Resume dispatch").click()
+                page.get_by_text("· dispatch enabled",exact=False).wait_for()
                 assert op.call("/v1/metrics")["paused"] is False
                 page.get_by_role("button",name="Light / dark").click()
                 page.get_by_role("button",name="Overview",exact=True).click()
                 page.get_by_role("heading",name="Grid overview").wait_for()
                 page.screenshot(path=str(out/"07-light.png"),full_page=True)
+                page.route("**/v1/metrics",lambda route:route.abort())
+                page.get_by_role("button",name="Nodes",exact=True).click()
+                page.get_by_text("Update failed · displayed data may be stale",exact=True).wait_for()
+                page.unroute("**/v1/metrics")
+                page.get_by_role("button",name="Overview",exact=True).click()
+                page.get_by_text("Updated ",exact=False).first.wait_for()
                 page.set_viewport_size({"width":390,"height":844})
                 page.get_by_role("button",name="Overview",exact=True).click()
                 page.get_by_role("heading",name="Grid overview").wait_for()
