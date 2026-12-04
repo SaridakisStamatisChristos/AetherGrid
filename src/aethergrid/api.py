@@ -104,6 +104,21 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
         self.close_connection=True
 
+    def send_blob(self,blob,h,size):
+        self.send_response(200)
+        for k,v in (("Content-Type","application/octet-stream"),("Content-Length",str(size)),("X-Content-SHA256",h),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("Connection","close")):self.send_header(k,v)
+        self.end_headers();self.close_connection=True
+        with blob.open("rb") as source:
+            for chunk in iter(lambda:source.read(65536),b""):self.wfile.write(chunk)
+
+    def transfer_metadata(self):
+        if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Type")!="application/octet-stream":raise ContractError("binary transfer required")
+        lengths=self.headers.get_all("Content-Length",[]);digests=self.headers.get_all("X-Content-SHA256",[])
+        if len(lengths)!=1 or not lengths[0].isdigit() or len(digests)!=1:raise ContractError("invalid transfer metadata")
+        size=int(lengths[0])
+        if size>1048576:raise OverflowError()
+        return digests[0],size
+
     def bearer(self):
         v=self.headers.get("Authorization","")
         if not v.startswith("Bearer "):
@@ -197,14 +212,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(201,auth.enroll(self.bearer(),body["inventory"],body["boot"]))
             if path.startswith("/v1/workers/me/") or path.startswith("/v1/attempts/"):
                 w=self.actor("worker")
-                if not post: raise KeyError(path)
+                if not post:
+                    match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/inputs/([0-9a-f]{64})",path)
+                    if not match:raise KeyError(path)
+                    boot=self.headers.get("X-Worker-Boot");g=self.headers.get("X-Attempt-Generation","")
+                    if not boot or boot=="idle" or not g.isdigit():raise Forbidden("attempt session required")
+                    a,h=match.groups();blob,size=s.input_blob(w,a,int(g),h,boot=boot)
+                    return self.send_blob(blob,h,size)
                 if path=="/v1/workers/me/session/open":
                     body=self.body()
                     fields(body,("boot","inventory"))
                     return self.send_json(200,s.open_session(w,body["boot"],body["inventory"]))
                 boot=self.headers.get("X-Worker-Boot")
                 if not boot or boot=="idle":raise Forbidden("worker session required")
-                raw_match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/uploads/(result\.json|frames\.zip)",path)
+                raw_match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/uploads/(result\.json|frames\.zip|result\.bin)",path)
                 if raw_match and self.headers.get("Content-Type")=="application/octet-stream":
                     if self.headers.get("Transfer-Encoding"):raise ContractError("chunked upload unsupported")
                     lengths=self.headers.get_all("Content-Length",[])
@@ -230,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
                     if body["boot"]!=boot:raise Forbidden("boot mismatch")
                     s.heartbeat(w,boot,body["inventory"])
                     return self.send_json(200,{"ok":True})
-                match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/(start|renew|complete|fail|canceled|uploads/(?:result\.json|frames\.zip))",path)
+                match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/(start|renew|complete|fail|canceled|uploads/(?:result\.json|frames\.zip|result\.bin))",path)
                 if not match: raise KeyError(path)
                 a,action=match.groups()
                 if action=="complete":
@@ -251,6 +272,9 @@ class Handler(BaseHTTPRequestHandler):
                     result={"start":s.start,"renew":s.renew,"canceled":s.canceled}[action](w,a,body["generation"],boot=boot)
                 return self.send_json(200,result if result is not None else {"ok":True})
             self.actor("operator")
+            if post and path=="/v1/inputs":
+                h,size=self.transfer_metadata()
+                return self.send_json(201,s.import_blob(BoundedBody(self),h,size))
             if not post:
                 if path=="/v1/ready":
                     with s.connection() as c: c.execute("SELECT 1 FROM schema_migrations").fetchone()
@@ -263,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
                     from .cas import verify
                     h=path.split("/")[3]
                     with s.connection() as c:
-                        row=c.execute("SELECT size FROM refs WHERE digest=? LIMIT 1",(h,)).fetchone()
+                        row=c.execute("SELECT size FROM refs WHERE digest=? UNION SELECT size FROM imported_blobs WHERE digest=? LIMIT 1",(h,h)).fetchone()
                     if not row:raise KeyError(h)
                     blob=verify(s.root,h,row["size"])
                     self.send_response(200)
@@ -282,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
                     from .cas import verify
                     h=path.rsplit("/",1)[1]
                     with s.connection() as c:
-                        row=c.execute("SELECT size FROM refs WHERE digest=? LIMIT 1",(h,)).fetchone()
+                        row=c.execute("SELECT size FROM refs WHERE digest=? UNION SELECT size FROM imported_blobs WHERE digest=? LIMIT 1",(h,h)).fetchone()
                     if not row: raise KeyError(h)
                     blob=verify(s.root,h,row["size"])
                     result={"digest":h,"size":row["size"],"base64":base64.b64encode(blob.read_bytes()).decode()}

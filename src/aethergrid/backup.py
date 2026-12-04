@@ -23,7 +23,11 @@ def referenced(db):
     with sqlite3.connect(db) as c:
         if c.execute("PRAGMA integrity_check").fetchone()[0]!="ok":raise ContractError("database integrity failure")
         if c.execute("PRAGMA foreign_key_check").fetchone() is not None:raise ContractError("invalid database references")
-        return list(c.execute("SELECT DISTINCT digest,size FROM refs ORDER BY digest"))
+        tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        query="SELECT digest,size FROM refs"
+        for table in ("imported_blobs","resolved_inputs"):
+            if table in tables:query+=" UNION SELECT digest,size FROM "+table
+        return list(c.execute(query+" ORDER BY digest"))
 
 def backup(store,destination):
     dst=Path(destination).resolve()

@@ -9,7 +9,7 @@ import time
 import uuid
 from .local_lock import LocalLock
 from .client import Client,ApiError
-from .domain import validate_job,canonical,identifier
+from .domain import validate_job,canonical,identifier,name,sha,integer
 from .hardware import inventory
 from .runner import launch,Guard
 from .profiles import installed_profiles
@@ -89,6 +89,27 @@ def work_loop(client,root,journal,boot,report,once,stop):
             reply=acknowledged(lambda:call("start"),deadline)
             deadline=min(deadline,start_sent+spec["timeout_ms"]/1000,start_sent+reply["lease_ms"]/1000)
             if deadline<=time.monotonic(): continue
+            # Inputs are bound by the accepted dependency receipts, never by paths/URLs.
+            inputs=grant["resolved_inputs"]
+            expected={item["name"]:item for item in spec["inputs"]}
+            if len(inputs)!=len(expected) or {item["name"] for item in inputs}!=set(expected):
+                call("fail",reason="INPUT_CONTRACT",transient=False);continue
+            if sum(item["size"] for item in inputs)>spec["resources"]["scratch_mib"]*1024**2:
+                call("fail",reason="INPUT_CONTRACT",transient=False);continue
+            try:
+                for item in inputs:
+                    logical=name(item["name"]);h=sha(item["digest"]);size=integer(item["size"],0,1048576)
+                    declared=expected[logical]
+                    if "digest" in declared and (h!=declared["digest"] or size!=declared["size"]):raise ValueError("input mismatch")
+                    if stopping() or time.monotonic()>=deadline:raise TimeoutError("input deadline")
+                    with (cwd/logical).open("xb") as target:
+                        if client.download(h,target,attempt=a,generation=g)!=size:raise ValueError("input size")
+            except (OSError,ValueError,ApiError):
+                try:call("fail",reason="IO_TEMPORARY",transient=True)
+                except (OSError,ApiError):pass
+                if once:return False
+                continue
+            if time.monotonic()>=deadline or stopping():continue
             private_write(journal,canonical({"attempt":a,"generation":g,"boot":boot}))
             child=None; guard=None; canceled=False; completed=False
             try:

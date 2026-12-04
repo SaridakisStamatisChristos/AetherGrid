@@ -13,7 +13,7 @@ class Conflict(RuntimeError):
 
 MAX_JSON = 65536
 MAX_U64 = (1 << 64) - 1
-PROFILE_OUTPUT = {"monte_carlo_pi": "result.json", "grid_search": "result.json", "render_frames": "frames.zip"}
+PROFILE_OUTPUT = {"monte_carlo_pi": "result.json", "grid_search": "result.json", "render_frames": "frames.zip", "file_transform":"result.bin", "pi_reduce":"result.json"}
 RESOURCES = ("cpu_slots", "memory_mib", "scratch_mib")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
@@ -96,6 +96,15 @@ def validate_parameters(profile, p):
         integer(p["count"],1,12)
         if p["start"]+p["count"]>120:
             raise ContractError("frame range outside scene")
+    elif profile=="file_transform":
+        fields(p,("operation",))
+        if p["operation"] not in ("ascii_upper","reverse"):raise ContractError("unapproved transform")
+    elif profile=="pi_reduce":
+        fields(p,("seed","count","shard_size"))
+        integer(p["seed"],0,MAX_U64)
+        integer(p["count"],1,10_000_000)
+        integer(p["shard_size"],1,10_000_000)
+        if (p["count"]+p["shard_size"]-1)//p["shard_size"]>64:raise ContractError("too many reducer inputs")
     else:
         raise ContractError("unapproved profile")
     return p
@@ -114,9 +123,25 @@ def validate_job(value):
     strings(req["os"], {"windows","linux"})
     strings(req["arch"], {"x86_64","aarch64","x86"})
     strings(req["tags"])
-    # The initial built-ins consume no external files. Reject rather than ignore.
-    if value["inputs"] != []:
-        raise ContractError("profile accepts no inputs")
+    inputs=value["inputs"]
+    if type(inputs) is not list or len(inputs)>64:raise ContractError("invalid input list")
+    names=[]
+    for item in inputs:
+        if type(item) is not dict:raise ContractError("invalid input")
+        names.append(name(item.get("name")))
+        if set(item)=={"name","digest","size"}:
+            sha(item["digest"]);integer(item["size"],0,1048576)
+        elif set(item)=={"name","job","output"}:
+            identifier(item["job"]);name(item["output"])
+            if item["job"] not in value["dependencies"]:raise ContractError("input requires dependency")
+        else:raise ContractError("invalid input reference")
+    if len(set(n.lower() for n in names))!=len(names):raise ContractError("duplicate input name")
+    if p["id"]=="file_transform":
+        if names!=["input.bin"]:raise ContractError("transform requires input.bin")
+    elif p["id"]=="pi_reduce":
+        n=(value["parameters"]["count"]+value["parameters"]["shard_size"]-1)//value["parameters"]["shard_size"]
+        if names!=[f"shard-{i}.json" for i in range(n)]:raise ContractError("reducer requires ordered shards")
+    elif inputs:raise ContractError("profile accepts no inputs")
     out = value["outputs"]
     if type(out) is not list or len(out) != 1:
         raise ContractError("exactly one declared output required")
@@ -143,7 +168,7 @@ def job(profile="monte_carlo_pi", parameters=None, **changes):
         parameters=parameters if parameters is not None else {"seed":42,"start":0,"count":100},
         resources={"cpu_slots":1,"memory_mib":128,"scratch_mib":64},
         requirements={"os":[],"arch":[],"tags":[]}, inputs=[],
-        outputs=[{"name":"result.json","max_bytes":4096}], priority=0,
+        outputs=[{"name":PROFILE_OUTPUT[profile],"max_bytes":1048576 if profile in ("file_transform","render_frames") else 4096}], priority=0,
         timeout_ms=60000,max_attempts=3,retry_policy="pure",dependencies=[])
     base.update(changes)
     return validate_job(base)

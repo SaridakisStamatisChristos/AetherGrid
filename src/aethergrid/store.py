@@ -55,8 +55,11 @@ CREATE TABLE IF NOT EXISTS workflow_keys(key TEXT PRIMARY KEY,id TEXT NOT NULL R
 CREATE TABLE IF NOT EXISTS blobs(digest TEXT PRIMARY KEY,size INTEGER NOT NULL CHECK(size>=0));
 CREATE TABLE IF NOT EXISTS staged(attempt TEXT REFERENCES attempts(id), name TEXT NOT NULL,digest TEXT REFERENCES blobs(digest),size INTEGER NOT NULL,PRIMARY KEY(attempt,name));
 CREATE TABLE IF NOT EXISTS refs(job TEXT REFERENCES jobs(id),name TEXT NOT NULL,digest TEXT REFERENCES blobs(digest),size INTEGER NOT NULL,PRIMARY KEY(job,name));
+CREATE TABLE IF NOT EXISTS imported_blobs(digest TEXT PRIMARY KEY REFERENCES blobs(digest),size INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS resolved_inputs(job TEXT REFERENCES jobs(id),name TEXT NOT NULL,digest TEXT REFERENCES blobs(digest),size INTEGER NOT NULL,PRIMARY KEY(job,name));
 CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY);
 INSERT OR IGNORE INTO schema_migrations VALUES(1);
+INSERT OR IGNORE INTO schema_migrations VALUES(2);
 INSERT OR IGNORE INTO settings VALUES('paused','0');
 """
 
@@ -147,10 +150,18 @@ class Store:
         for d in spec["dependencies"]:
             if c.execute("SELECT 1 FROM jobs WHERE id=?",(d,)).fetchone() is None:
                 raise ContractError("missing dependency")
+        for item in spec["inputs"]:
+            if "digest" in item and not c.execute("SELECT 1 FROM imported_blobs WHERE digest=? AND size=? UNION SELECT 1 FROM refs WHERE digest=? AND size=?",(item["digest"],item["size"],item["digest"],item["size"])).fetchone():
+                raise ContractError("unknown immutable input")
+            if "job" in item:
+                parent=c.execute("SELECT spec FROM jobs WHERE id=?",(item["job"],)).fetchone()
+                if not parent or item["output"] not in [o["name"] for o in decoded(parent[0])["outputs"]]:raise ContractError("unknown dependency output")
         seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM jobs").fetchone()[0]
         state="BLOCKED" if spec["dependencies"] else "QUEUED"
         c.execute("INSERT INTO jobs(id,seq,spec,state,queued_ms) VALUES(?,?,?,?,?)",(job_id,seq,canonical(spec).decode(),state,self.wall()))
         c.executemany("INSERT INTO dependencies VALUES(?,?)",[(job_id,d) for d in spec["dependencies"]])
+        for item in spec["inputs"]:
+            if "digest" in item:c.execute("INSERT INTO resolved_inputs VALUES(?,?,?,?)",(job_id,item["name"],item["digest"],item["size"]))
         self.event(c,"SUBMIT",job_id,{"state":state})
         self._propagate(c)
         return job_id
@@ -169,6 +180,15 @@ class Store:
             c.execute("INSERT INTO idempotency VALUES(?,?,?)",(key,h,j))
             return j
 
+    def _bind_workflow_spec(self,spec,ids,after):
+        inputs=[]
+        for item in spec.get("inputs",[]):
+            if type(item) is dict and "node" in item:
+                if set(item)!={"name","node","output"} or item["node"] not in after:raise ContractError("invalid local input edge")
+                inputs.append({"name":item["name"],"job":ids[item["node"]],"output":item["output"]})
+            else:inputs.append(item)
+        return {**spec,"inputs":inputs,"dependencies":[ids[n] for n in after]}
+
     def workflow(self, nodes, key):
         """Atomic graph submission. Local node names refer to each other."""
         name(key)
@@ -181,10 +201,14 @@ class Store:
             label=name(node["name"])
             if label in by_name:
                 raise ContractError("duplicate node")
-            spec=validate_job(node["spec"])
-            if spec["dependencies"]:
-                raise ContractError("use workflow after edges")
             after=strings(node["after"])
+            raw=node["spec"]
+            if type(raw) is not dict or raw.get("dependencies")!=[]:raise ContractError("use workflow after edges")
+            # Validate local references using temporary UUIDs, then bind real IDs in transaction.
+            temp={label:uid() for label in after}
+            spec=self._bind_workflow_spec(raw,temp,after)
+            validate_job(spec)
+            spec=raw
             by_name[label]=(spec,after)
         pending=set(by_name)
         order=[]
@@ -204,7 +228,7 @@ class Store:
             ids={label:uid() for label in order}
             for label in order:
                 spec,after=by_name[label]
-                self._insert(c,validate_job({**spec,"dependencies":[ids[n] for n in after]}),ids[label])
+                self._insert(c,validate_job(self._bind_workflow_spec(spec,ids,after)),ids[label])
             wid=uid()
             c.execute("INSERT INTO workflows VALUES(?,?,?)",(wid,h,canonical(ids).decode()))
             c.execute("INSERT INTO workflow_keys VALUES(?,?)",(key,wid))
@@ -266,12 +290,18 @@ class Store:
         # Dependencies form a DAG because submit references existing jobs only.
         while True:
             changed=False
-            for j in c.execute("SELECT id FROM jobs WHERE state='BLOCKED' ORDER BY seq").fetchall():
+            for j in c.execute("SELECT id,spec FROM jobs WHERE state='BLOCKED' ORDER BY seq").fetchall():
                 states=[x[0] for x in c.execute("SELECT jobs.state FROM dependencies JOIN jobs ON jobs.id=dependencies.dep WHERE dependencies.job=?",(j["id"],))]
                 if any(s in ("FAILED","CANCELED") for s in states):
                     state,reason="FAILED","DEPENDENCY_FAILURE"
                 elif all(s=="SUCCEEDED" for s in states):
                     state,reason="QUEUED",None
+                    for item in decoded(j["spec"])["inputs"]:
+                        if "job" not in item:continue
+                        ref=c.execute("SELECT digest,size FROM refs WHERE job=? AND name=?",(item["job"],item["output"])).fetchone()
+                        if not ref:
+                            state,reason="FAILED","DEPENDENCY_OUTPUT_MISSING";break
+                        c.execute("INSERT OR IGNORE INTO resolved_inputs VALUES(?,?,?,?)",(j["id"],item["name"],ref["digest"],ref["size"]))
                 else:
                     continue
                 c.execute("UPDATE jobs SET state=?,reason=?,queued_ms=? WHERE id=?",(state,reason,self.wall(),j["id"]))
@@ -312,7 +342,7 @@ class Store:
             raise ContractError("unsupported platform")
         strings(i["tags"])
         profiles=i["profiles"]
-        if type(profiles) is not list or any(type(p) is not str or p not in {"monte_carlo_pi:1","grid_search:1","render_frames:1"} for p in profiles) or len(set(profiles))!=len(profiles):
+        if type(profiles) is not list or any(type(p) is not str or p not in set(self.fingerprints) for p in profiles) or len(set(profiles))!=len(profiles):
             raise ContractError("invalid approved profiles")
         hashes=i["fingerprints"]
         if type(hashes) is not dict or set(hashes)!=set(profiles):raise ContractError("missing profile fingerprint")
@@ -421,8 +451,41 @@ class Store:
                 c.execute("INSERT INTO attempts(id,job,worker,generation,state,deadline,wall_deadline) VALUES(?,?,?,?,?,?,?)",(a,j["id"],w,g,"OFFERED",deadline,self.wall()+self.lease_ms))
                 c.execute("INSERT INTO reservations VALUES(?,?,?,?,?)",(a,w,*(spec["resources"][k] for k in RESOURCES)))
                 self.event(c,"LEASE",j["id"],{"attempt":a,"generation":g,"worker":w})
-                return {"attempt":a,"job":j["id"],"generation":g,"lease_ms":self.lease_ms,"spec":spec,"profile_fingerprint":self.fingerprints[spec["profile"]["id"]+":"+spec["profile"]["version"]]}
+                return {"attempt":a,"job":j["id"],"generation":g,"lease_ms":self.lease_ms,"spec":spec,"profile_fingerprint":self.fingerprints[spec["profile"]["id"]+":"+spec["profile"]["version"]],"resolved_inputs":self._inputs(c,j["id"])}
             return None
+
+    def _inputs(self,c,j):
+        return [dict(row) for row in c.execute("SELECT name,digest,size FROM resolved_inputs WHERE job=? ORDER BY name",(j,))]
+
+    def import_blob(self,source,h,size):
+        from .cas import put_stream,usage,path,verify
+        sha(h);integer(size,0,1048576)
+        with self.blob_lock:
+            if path(self.root,h).exists():
+                verify(self.root,h,size)
+                actual=hashlib.sha256();left=size
+                while left:
+                    chunk=source.read(min(65536,left))
+                    if not chunk or len(chunk)>left:raise ContractError("truncated import")
+                    actual.update(chunk);left-=len(chunk)
+                if actual.hexdigest()!=h:raise ContractError("import digest mismatch")
+            else:
+                if usage(self.root)+size>self.storage_quota_bytes:raise OverflowError("blob quota")
+                put_stream(self.root,source,h,size)
+            with self.tx() as c:
+                c.execute("INSERT OR IGNORE INTO blobs VALUES(?,?)",(h,size))
+                c.execute("INSERT OR IGNORE INTO imported_blobs VALUES(?,?)",(h,size))
+                self.event(c,"INPUT_IMPORT",h,{"size":size})
+            return {"digest":h,"size":size}
+
+    def input_blob(self,w,a,g,h,*,boot):
+        from .cas import verify
+        sha(h)
+        with self.connection() as c:
+            row=self._owned(c,w,a,g,("STARTED",),boot)
+            ref=c.execute("SELECT size FROM resolved_inputs WHERE job=? AND digest=?",(row["job"],h)).fetchone()
+            if not ref:raise Conflict("input not authorized")
+        return verify(self.root,h,ref["size"]),ref["size"]
 
     def _owned(self,c,w,a,g,states,boot=None):
         if boot is not None:self._session(c,w,boot,active=True)
@@ -535,7 +598,7 @@ class Store:
     def scrub(self):
         from .cas import verify
         with self.connection() as c:
-            refs=c.execute("SELECT DISTINCT digest,size FROM refs ORDER BY digest").fetchall()
+            refs=c.execute("SELECT digest,size FROM refs UNION SELECT digest,size FROM imported_blobs UNION SELECT digest,size FROM resolved_inputs ORDER BY digest").fetchall()
         failures=[]
         for row in refs:
             try: verify(self.root,row["digest"],row["size"])
@@ -588,7 +651,7 @@ class Store:
         from .cas import candidates
         with self.blob_lock:
             with self.connection() as c:
-                protected={row[0] for row in c.execute("SELECT digest FROM refs UNION SELECT staged.digest FROM staged JOIN attempts ON attempts.id=staged.attempt WHERE attempts.state IN ('OFFERED','STARTED','CANCEL_REQUESTED')")}
+                protected={row[0] for row in c.execute("SELECT digest FROM refs UNION SELECT digest FROM imported_blobs UNION SELECT digest FROM resolved_inputs UNION SELECT staged.digest FROM staged JOIN attempts ON attempts.id=staged.attempt WHERE attempts.state IN ('OFFERED','STARTED','CANCEL_REQUESTED')")}
             return candidates(self.root,protected,self.wall()/1000-grace_seconds)
 
     def storage_status(self):
@@ -629,7 +692,7 @@ class Store:
             profile_key=spec["profile"]["id"]+":"+spec["profile"]["version"]
             receipt={"job":row["job"],"attempt":a,"generation":g,"spec_hash":digest(spec),"output":manifest,
                      "worker":w,"profile":spec["profile"],"profile_fingerprint":self.fingerprints[profile_key],
-                     "inputs":spec["inputs"],"parameters_hash":digest(spec["parameters"]),
+                     "inputs":self._inputs(c,row["job"]),"parameters_hash":digest(spec["parameters"]),
                      "accepted_wall_ms":self.wall(),"exit_status":0}
             raw=canonical(receipt).decode()
             c.execute("INSERT INTO refs VALUES(?,?,?,?)",(row["job"],manifest["name"],manifest["digest"],manifest["size"]))

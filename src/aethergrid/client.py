@@ -44,12 +44,15 @@ class Client:
 
     def upload(self,path,source,generation,digest,size):
         from .domain import sha,integer
-        sha(digest);integer(size,0,1048576);integer(generation,1,2**31-1)
-        if not path.startswith("/v1/attempts/") or self.boot is None:raise ValueError("worker session required")
+        sha(digest);integer(size,0,1048576)
+        if path!="/v1/inputs":
+            integer(generation,1,2**31-1)
+            if not path.startswith("/v1/attempts/") or self.boot is None:raise ValueError("worker session required")
         conn=http.client.HTTPSConnection(self.host,self.port,timeout=self.timeout,context=self.context)
         try:
             conn.connect();check_peer(conn.sock,self.pin)
-            headers={"Authorization":"Bearer "+self.credential,"X-Worker-Boot":self.boot,"Content-Type":"application/octet-stream","Content-Length":str(size),"X-Content-SHA256":digest,"X-Attempt-Generation":str(generation)}
+            headers={"Authorization":"Bearer "+self.credential,"Content-Type":"application/octet-stream","Content-Length":str(size),"X-Content-SHA256":digest}
+            if path!="/v1/inputs":headers.update({"X-Worker-Boot":self.boot,"X-Attempt-Generation":str(generation)})
             conn.request("POST",path,body=source,headers=headers)
             response=conn.getresponse();raw=response.read(65537)
             if len(raw)>65536:raise ValueError("response limit")
@@ -58,7 +61,7 @@ class Client:
             return data
         finally:conn.close()
 
-    def download(self,digest,sink):
+    def download(self,digest,sink,*,attempt=None,generation=None):
         """Stream a bounded result and independently validate the complete payload."""
         import hashlib
         from .domain import sha,ContractError
@@ -66,7 +69,15 @@ class Client:
         conn=http.client.HTTPSConnection(self.host,self.port,timeout=self.timeout,context=self.context)
         try:
             conn.connect();check_peer(conn.sock,self.pin)
-            conn.request("GET","/v1/artifacts/"+digest+"/raw",headers={"Authorization":"Bearer "+self.credential})
+            headers={"Authorization":"Bearer "+self.credential}
+            target="/v1/artifacts/"+digest+"/raw"
+            if attempt is not None:
+                from .domain import identifier,integer
+                identifier(attempt);integer(generation,1,2**31-1)
+                if self.boot is None:raise ValueError("worker session required")
+                target="/v1/attempts/"+attempt+"/inputs/"+digest
+                headers.update({"X-Worker-Boot":self.boot,"X-Attempt-Generation":str(generation)})
+            conn.request("GET",target,headers=headers)
             response=conn.getresponse()
             if response.status>=400:
                 raw=response.read(65536)
