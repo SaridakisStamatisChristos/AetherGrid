@@ -2,5 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 -m venv .venv
-.venv/bin/python -m pip install .
+.venv/bin/python -m pip install -r requirements.lock -r requirements-build.lock
+.venv/bin/python -m pip install --no-build-isolation --no-deps .
+.venv/bin/python -m pip check
 .venv/bin/aethergrid doctor
