@@ -27,6 +27,7 @@ def queue_case(root,n):
             submit.append((time.perf_counter()-t)*1000)
         claim=[];complete=[]
         for i in range(min(100,n)):
+            if i%10==0:s.heartbeat(w,"benchmark",inventory(root,cpu_slots=1,memory_mib=256,scratch_mib=64))
             t=time.perf_counter();a=s.claim(w);claim.append((time.perf_counter()-t)*1000)
             assert a is not None
             s.start(w,a["attempt"],1);m=s.stage(w,a["attempt"],1,"result.json",b"{}")

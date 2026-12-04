@@ -4,6 +4,10 @@ on:
     branches: ['feature/**']
     paths:
       - 'src/aethergrid/worker.py'
+      - 'tests/test_release_faults.py'
+      - 'tests/test_storage_maintenance.py'
+      - 'tests/test_clock_logs.py'
+      - 'tests/test_observability.py'
       - 'src/aethergrid/backup.py'
       - 'src/aethergrid/sdk.py'
       - 'tests/test_adapter_sdk.py'
@@ -49,4 +53,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -e '.[test]'
-      - run: python -m pytest -q tests/test_runner.py tests/test_workers_e2e.py tests/test_tls_api.py tests/test_worker_sessions.py tests/test_recovery_http.py tests/test_worker_loss.py tests/test_streaming.py tests/test_lost_ack.py tests/test_profile_identity.py tests/test_private_files.py tests/test_data_workflows.py tests/test_backup.py tests/test_adapter_sdk.py
+      - run: python -m pytest -q tests/test_runner.py tests/test_workers_e2e.py tests/test_tls_api.py tests/test_worker_sessions.py tests/test_recovery_http.py tests/test_worker_loss.py tests/test_streaming.py tests/test_lost_ack.py tests/test_profile_identity.py tests/test_private_files.py tests/test_data_workflows.py tests/test_backup.py tests/test_adapter_sdk.py tests/test_release_faults.py tests/test_storage_maintenance.py tests/test_clock_logs.py tests/test_observability.py
