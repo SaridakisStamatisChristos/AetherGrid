@@ -3,7 +3,7 @@
   "info": {
     "title": "AetherGrid local API",
     "version": "1",
-    "description": "The executable domain and state validators are authoritative for cross-field, lease, role and quota rules. TLS pinning is required for native clients; cookie mutations require CSRF and same-origin. Some response schemas are intentionally open for version-one additive fields."
+    "description": "Typed v1 request/response shapes. Executable validation remains authoritative for cross-field state, lease, profile, and quota rules. Existing pre-v5 receipts lack additive timing/history fields."
   },
   "paths": {
     "/healthz": {
@@ -17,7 +17,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "alive": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "alive"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -125,7 +136,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "csrf": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "csrf"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -259,7 +281,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "csrf": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "csrf"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -383,7 +416,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -520,7 +564,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "token"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -649,11 +704,27 @@
         ],
         "parameters": [],
         "responses": {
-          "200": {
+          "201": {
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "worker": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "credential": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "worker",
+                    "credential"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -789,7 +860,23 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "ACTIVE",
+                        "DRAIN",
+                        "QUARANTINED",
+                        "REVOKED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -934,7 +1021,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -1068,7 +1166,73 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "attempt": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "job": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "generation": {
+                          "type": "integer"
+                        },
+                        "lease_ms": {
+                          "type": "integer"
+                        },
+                        "spec": {
+                          "$ref": "#/components/schemas/JobSpec"
+                        },
+                        "profile_fingerprint": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "resolved_inputs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "digest": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$"
+                              },
+                              "size": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "digest",
+                              "size"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "attempt",
+                        "job",
+                        "generation",
+                        "lease_ms",
+                        "spec",
+                        "profile_fingerprint",
+                        "resolved_inputs"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
               }
             }
           },
@@ -1202,7 +1366,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -1356,7 +1531,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "lease_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "lease_ms"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -1507,7 +1693,38 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "cancel": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "cancel"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "cancel": {
+                          "const": false
+                        },
+                        "lease_ms": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "cancel",
+                        "lease_ms"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             }
           },
@@ -1658,7 +1875,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -1809,7 +2037,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -1969,7 +2208,9 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
               }
             }
           },
@@ -2145,7 +2386,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bytes": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "bytes"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -2339,7 +2591,27 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "size": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "digest",
+                    "size"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -2638,7 +2910,30 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "checked": {
+                      "type": "integer"
+                    },
+                    "failures": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
+                    },
+                    "ready": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "checked",
+                    "failures",
+                    "ready"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -2753,7 +3048,68 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "inventory": {
+                        "$ref": "#/components/schemas/Inventory"
+                      },
+                      "status": {
+                        "enum": [
+                          "ACTIVE",
+                          "DRAIN",
+                          "QUARANTINED",
+                          "REVOKED"
+                        ]
+                      },
+                      "boot": {
+                        "type": "string"
+                      },
+                      "heartbeat_age_ms": {
+                        "type": "integer"
+                      },
+                      "fresh": {
+                        "type": "boolean"
+                      },
+                      "reserved": {
+                        "type": "object",
+                        "properties": {
+                          "cpu_slots": {
+                            "type": "integer"
+                          },
+                          "memory_mib": {
+                            "type": "integer"
+                          },
+                          "scratch_mib": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "cpu_slots",
+                          "memory_mib",
+                          "scratch_mib"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "inventory",
+                      "status",
+                      "boot",
+                      "heartbeat_age_ms",
+                      "fresh",
+                      "reserved"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
               }
             }
           },
@@ -2868,7 +3224,130 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "jobs": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "attempts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "failure_reasons": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "fresh_workers": {
+                      "type": "integer"
+                    },
+                    "enrolled_workers": {
+                      "type": "integer"
+                    },
+                    "capacity": {
+                      "type": "object",
+                      "properties": {
+                        "cpu_slots": {
+                          "type": "integer"
+                        },
+                        "memory_mib": {
+                          "type": "integer"
+                        },
+                        "scratch_mib": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "cpu_slots",
+                        "memory_mib",
+                        "scratch_mib"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "reserved": {
+                      "type": "object",
+                      "properties": {
+                        "cpu_slots": {
+                          "type": "integer"
+                        },
+                        "memory_mib": {
+                          "type": "integer"
+                        },
+                        "scratch_mib": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "cpu_slots",
+                        "memory_mib",
+                        "scratch_mib"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "sampled_cpu_mean": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "sampled_ram_bytes": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "sampled_available_ram_bytes": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "telemetry_workers": {
+                      "type": "integer"
+                    },
+                    "schema_version": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "jobs",
+                    "attempts",
+                    "failure_reasons",
+                    "paused",
+                    "fresh_workers",
+                    "enrolled_workers",
+                    "capacity",
+                    "reserved",
+                    "sampled_cpu_mean",
+                    "sampled_ram_bytes",
+                    "sampled_available_ram_bytes",
+                    "telemetry_workers",
+                    "schema_version"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -2983,7 +3462,9 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Storage"
+                }
               }
             }
           },
@@ -3098,7 +3579,51 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dry_run": {
+                      "type": "boolean"
+                    },
+                    "candidates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
+                          },
+                          "size": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "digest",
+                          "size"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "candidate_count": {
+                      "type": "integer"
+                    },
+                    "candidate_bytes": {
+                      "type": "integer"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "dry_run",
+                    "candidates",
+                    "candidate_count",
+                    "candidate_bytes",
+                    "truncated"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -3213,7 +3738,57 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": "string"
+                      },
+                      "fingerprint": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "parameters": {
+                        "type": "object"
+                      },
+                      "output": {
+                        "type": "string"
+                      },
+                      "max_blob_bytes": {
+                        "type": "integer"
+                      },
+                      "platforms": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "retry_policy": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "id",
+                      "version",
+                      "fingerprint",
+                      "parameters",
+                      "output",
+                      "max_blob_bytes",
+                      "platforms",
+                      "retry_policy"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
               }
             }
           },
@@ -3328,7 +3903,30 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "openapi": {
+                      "type": "string"
+                    },
+                    "info": {
+                      "type": "object"
+                    },
+                    "paths": {
+                      "type": "object"
+                    },
+                    "components": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "openapi",
+                    "info",
+                    "paths",
+                    "components"
+                  ],
+                  "additionalProperties": true
+                }
               }
             }
           },
@@ -3443,7 +4041,66 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "spec": {
+                        "type": "object",
+                        "properties": {
+                          "seed": {
+                            "type": "integer"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "shard_size": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "seed",
+                          "count",
+                          "shard_size"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "workflow": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "state": {
+                        "enum": [
+                          "BLOCKED",
+                          "QUEUED",
+                          "LEASED",
+                          "RUNNING",
+                          "RETRY_WAIT",
+                          "CANCEL_REQUESTED",
+                          "SUCCEEDED",
+                          "FAILED",
+                          "CANCELED"
+                        ]
+                      },
+                      "shard_count": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "spec",
+                      "workflow",
+                      "state",
+                      "shard_count"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
               }
             }
           },
@@ -3565,7 +4222,9 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Experiment"
+                }
               }
             }
           },
@@ -3730,7 +4389,23 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "ACTIVE",
+                        "DRAIN",
+                        "QUARANTINED",
+                        "REVOKED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -3876,7 +4551,23 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "ACTIVE",
+                        "DRAIN",
+                        "QUARANTINED",
+                        "REVOKED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -4022,7 +4713,23 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "ACTIVE",
+                        "DRAIN",
+                        "QUARANTINED",
+                        "REVOKED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -4168,7 +4875,23 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "ACTIVE",
+                        "DRAIN",
+                        "QUARANTINED",
+                        "REVOKED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -4314,7 +5037,23 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "ACTIVE",
+                        "DRAIN",
+                        "QUARANTINED",
+                        "REVOKED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -4492,7 +5231,12 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JobRow"
+                  }
+                }
               }
             }
           },
@@ -4623,7 +5367,19 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "job"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -4767,7 +5523,37 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer"
+                      },
+                      "at": {
+                        "type": "integer"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "entity": {
+                        "type": "string"
+                      },
+                      "details": {
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "at",
+                      "kind",
+                      "entity",
+                      "details"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
               }
             }
           },
@@ -4892,7 +5678,9 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/JobDetail"
+                }
               }
             }
           },
@@ -5017,7 +5805,34 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "generation": {
+                        "type": "integer"
+                      },
+                      "attempt": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "generation",
+                      "attempt",
+                      "state",
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
               }
             }
           },
@@ -5142,7 +5957,80 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "state": {
+                      "enum": [
+                        "BLOCKED",
+                        "QUEUED",
+                        "LEASED",
+                        "RUNNING",
+                        "RETRY_WAIT",
+                        "CANCEL_REQUESTED",
+                        "SUCCEEDED",
+                        "FAILED",
+                        "CANCELED"
+                      ]
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "workers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "worker": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "eligible_snapshot": {
+                            "type": "boolean"
+                          },
+                          "reasons": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "worker",
+                          "eligible_snapshot",
+                          "reasons"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "job",
+                    "state",
+                    "paused",
+                    "reason",
+                    "workers",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -5275,7 +6163,28 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "enum": [
+                        "BLOCKED",
+                        "QUEUED",
+                        "LEASED",
+                        "RUNNING",
+                        "RETRY_WAIT",
+                        "CANCEL_REQUESTED",
+                        "SUCCEEDED",
+                        "FAILED",
+                        "CANCELED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -5430,7 +6339,19 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "job"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -5576,7 +6497,27 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "jobs": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "jobs"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -5963,6 +6904,158 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "get_v1_workflows",
+        "summary": "get_v1_workflows",
+        "security": [
+          {
+            "operatorBearer": []
+          },
+          {
+            "operatorCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Accepted response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "plan_hash": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "id",
+                      "plan_hash"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/experiments/{digest}": {
@@ -5993,7 +7086,9 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Experiment"
+                }
               }
             }
           },
@@ -6136,7 +7231,23 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "size": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "digest",
+                    "size"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -6290,7 +7401,23 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "size": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "digest",
+                    "size"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -6396,6 +7523,166 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "get_v1_artifacts",
+        "summary": "get_v1_artifacts",
+        "security": [
+          {
+            "operatorBearer": []
+          },
+          {
+            "operatorCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Accepted response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "size": {
+                        "type": "integer"
+                      },
+                      "output_refs": {
+                        "type": "integer"
+                      },
+                      "input_refs": {
+                        "type": "integer"
+                      },
+                      "imported": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "digest",
+                      "size",
+                      "output_refs",
+                      "input_refs",
+                      "imported"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/artifacts/{digest}": {
@@ -6426,7 +7713,27 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "size": {
+                      "type": "integer"
+                    },
+                    "base64": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "digest",
+                    "size",
+                    "base64"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -6678,7 +7985,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -6815,7 +8133,18 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -6952,7 +8281,30 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
+                    },
+                    "retained": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "deleted",
+                    "retained"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -7105,7 +8457,105 @@
             "description": "Accepted response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "manifest": {
+                      "type": "object",
+                      "properties": {
+                        "schema": {
+                          "const": 1
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "spec": {
+                          "type": "object",
+                          "properties": {
+                            "seed": {
+                              "type": "integer"
+                            },
+                            "count": {
+                              "type": "integer"
+                            },
+                            "shard_size": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "seed",
+                            "count",
+                            "shard_size"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rng": {
+                          "type": "string"
+                        },
+                        "shards": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "start": {
+                                "type": "integer"
+                              },
+                              "end": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "start",
+                              "end"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "reducer": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "schema",
+                        "id",
+                        "spec",
+                        "rng",
+                        "shards",
+                        "reducer"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "shard_capable_workers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "reducer_capable_workers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "manifest",
+                    "shard_capable_workers",
+                    "reducer_capable_workers",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
@@ -7228,6 +8678,202 @@
                   "shard_size"
                 ],
                 "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflows/{id}": {
+      "get": {
+        "operationId": "get_v1_workflow",
+        "summary": "get_v1_workflow",
+        "security": [
+          {
+            "operatorBearer": []
+          },
+          {
+            "operatorCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Accepted response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "plan_hash": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "jobs": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "state": {
+                            "enum": [
+                              "BLOCKED",
+                              "QUEUED",
+                              "LEASED",
+                              "RUNNING",
+                              "RETRY_WAIT",
+                              "CANCEL_REQUESTED",
+                              "SUCCEEDED",
+                              "FAILED",
+                              "CANCELED"
+                            ]
+                          },
+                          "reason": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "generation": {
+                            "type": "integer"
+                          },
+                          "dependencies": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "format": "uuid"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "state",
+                          "reason",
+                          "generation",
+                          "dependencies"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "plan_hash",
+                    "jobs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -7500,6 +9146,728 @@
         "required": [
           "code",
           "message"
+        ],
+        "additionalProperties": false
+      },
+      "Receipt": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "attempt": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "spec_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "output": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "size": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "digest",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          "worker": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "profile": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ],
+            "additionalProperties": false
+          },
+          "profile_fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "size": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "digest",
+                "size"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "parameters_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "accepted_wall_ms": {
+            "type": "integer"
+          },
+          "exit_status": {
+            "const": 0
+          },
+          "offered_wall_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_wall_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retry_history": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "generation": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "generation",
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "runtime": {
+            "type": "object",
+            "properties": {
+              "os": {
+                "type": "string"
+              },
+              "arch": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "os",
+              "arch"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "job",
+          "attempt",
+          "generation",
+          "spec_hash",
+          "output",
+          "worker",
+          "profile",
+          "profile_fingerprint",
+          "inputs",
+          "parameters_hash",
+          "accepted_wall_ms",
+          "exit_status"
+        ],
+        "additionalProperties": false
+      },
+      "Attempt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "job": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "worker": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "deadline": {
+            "type": "integer"
+          },
+          "wall_deadline": {
+            "type": "integer"
+          },
+          "start_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offered_wall_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_wall_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finished_wall_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "job",
+          "worker",
+          "generation",
+          "state",
+          "deadline",
+          "wall_deadline",
+          "start_ms",
+          "reason",
+          "receipt",
+          "offered_wall_ms",
+          "started_wall_ms",
+          "finished_wall_ms"
+        ],
+        "additionalProperties": false
+      },
+      "JobRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "BLOCKED",
+              "QUEUED",
+              "LEASED",
+              "RUNNING",
+              "RETRY_WAIT",
+              "CANCEL_REQUESTED",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELED"
+            ]
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "termination_confirmed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "state",
+          "generation",
+          "reason",
+          "termination_confirmed",
+          "name",
+          "priority"
+        ],
+        "additionalProperties": false
+      },
+      "JobDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/JobSpec"
+          },
+          "state": {
+            "enum": [
+              "BLOCKED",
+              "QUEUED",
+              "LEASED",
+              "RUNNING",
+              "RETRY_WAIT",
+              "CANCEL_REQUESTED",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELED"
+            ]
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "queued_ms": {
+            "type": "integer"
+          },
+          "retry_ms": {
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "termination_confirmed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "spec",
+          "state",
+          "generation",
+          "queued_ms",
+          "retry_ms",
+          "reason",
+          "receipt",
+          "termination_confirmed",
+          "attempts"
+        ],
+        "additionalProperties": false
+      },
+      "Inventory": {
+        "type": "object",
+        "properties": {
+          "capacity": {
+            "type": "object",
+            "properties": {
+              "cpu_slots": {
+                "type": "integer"
+              },
+              "memory_mib": {
+                "type": "integer"
+              },
+              "scratch_mib": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "cpu_slots",
+              "memory_mib",
+              "scratch_mib"
+            ],
+            "additionalProperties": false
+          },
+          "available": {
+            "type": "object",
+            "properties": {
+              "cpu_slots": {
+                "type": "integer"
+              },
+              "memory_mib": {
+                "type": "integer"
+              },
+              "scratch_mib": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "cpu_slots",
+              "memory_mib",
+              "scratch_mib"
+            ],
+            "additionalProperties": false
+          },
+          "os": {
+            "type": "string"
+          },
+          "arch": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fingerprints": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "sensors": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "capacity",
+          "available",
+          "os",
+          "arch",
+          "tags",
+          "profiles",
+          "fingerprints"
+        ],
+        "additionalProperties": false
+      },
+      "Experiment": {
+        "type": "object",
+        "properties": {
+          "manifest": {
+            "type": "object",
+            "properties": {
+              "schema": {
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "spec": {
+                "type": "object",
+                "properties": {
+                  "seed": {
+                    "type": "integer"
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "shard_size": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "seed",
+                  "count",
+                  "shard_size"
+                ],
+                "additionalProperties": false
+              },
+              "rng": {
+                "type": "string"
+              },
+              "shards": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "start": {
+                      "type": "integer"
+                    },
+                    "end": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "start",
+                    "end"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "reducer": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "schema",
+              "id",
+              "spec",
+              "rng",
+              "shards",
+              "reducer"
+            ],
+            "additionalProperties": false
+          },
+          "workflow": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "state": {
+                  "enum": [
+                    "BLOCKED",
+                    "QUEUED",
+                    "LEASED",
+                    "RUNNING",
+                    "RETRY_WAIT",
+                    "CANCEL_REQUESTED",
+                    "SUCCEEDED",
+                    "FAILED",
+                    "CANCELED"
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "receipt": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Receipt"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "reason",
+                "receipt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "state": {
+            "enum": [
+              "BLOCKED",
+              "QUEUED",
+              "LEASED",
+              "RUNNING",
+              "RETRY_WAIT",
+              "CANCEL_REQUESTED",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELED"
+            ]
+          }
+        },
+        "required": [
+          "manifest",
+          "workflow",
+          "jobs",
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "Storage": {
+        "type": "object",
+        "properties": {
+          "bytes": {
+            "type": "integer"
+          },
+          "quota_bytes": {
+            "type": "integer"
+          },
+          "db_bytes": {
+            "type": "integer"
+          },
+          "db_quota_bytes": {
+            "type": "integer"
+          },
+          "wal_bytes": {
+            "type": "integer"
+          },
+          "log_bytes": {
+            "type": "integer"
+          },
+          "log_quota_bytes": {
+            "type": "integer"
+          },
+          "retained_jobs": {
+            "type": "integer"
+          },
+          "max_total_jobs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bytes",
+          "quota_bytes",
+          "db_bytes",
+          "db_quota_bytes",
+          "wal_bytes",
+          "log_bytes",
+          "log_quota_bytes",
+          "retained_jobs",
+          "max_total_jobs"
         ],
         "additionalProperties": false
       }
