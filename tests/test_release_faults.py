@@ -26,8 +26,8 @@ def test_actual_lost_start_and_complete_replies(live,tmp_path,monkeypatch):
     j=op.call("/v1/jobs",job(),key="lost-real")["job"]
     original=Handler.send_json;lost=set()
     def drop(self,status,payload,cookie=None):
-        for suffix in ("/start","/complete"):
-            if self.path.startswith("/v1/attempts/") and self.path.endswith(suffix) and status==200 and suffix not in lost:
+        for suffix in ("/claim","/start","/complete"):
+            if (self.path.startswith("/v1/attempts/") or self.path=="/v1/workers/me/claim") and self.path.endswith(suffix) and status==200 and suffix not in lost:
                 lost.add(suffix)
                 self.close_connection=True
                 self.connection.shutdown(socket.SHUT_RDWR)
@@ -35,7 +35,7 @@ def test_actual_lost_start_and_complete_replies(live,tmp_path,monkeypatch):
         return original(self,status,payload,cookie)
     monkeypatch.setattr(Handler,"send_json",drop)
     proc=subprocess.run([sys.executable,"-m","aethergrid.cli","worker","run","--once","--config",str(cfg)],timeout=35)
-    assert proc.returncode==0 and lost=={"/start","/complete"}
+    assert proc.returncode==0 and lost=={"/claim","/start","/complete"}
     row=op.call("/v1/jobs/"+j)
     assert row["state"]=="SUCCEEDED" and len(row["attempts"])==1
     assert len([e for e in store.events() if e["entity"]==j and e["kind"]=="COMPLETE"])==1

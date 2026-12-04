@@ -47,7 +47,13 @@ def work_loop(client,root,journal,boot,report,once,stop):
         try:
             heartbeat()
             asked=time.monotonic()
-            grant=client.call("/v1/workers/me/claim",{})
+            for n in range(3):
+                try:
+                    grant=client.call("/v1/workers/me/claim",{})
+                    break
+                except OSError:
+                    if n==2:raise
+                    time.sleep(.05)
         except (OSError,ApiError) as exc:
             if once or isinstance(exc,ApiError) and exc.status in (401,403,409): raise
             time.sleep(.5)
@@ -138,13 +144,18 @@ def work_loop(client,root,journal,boot,report,once,stop):
                 # Transfer cleanup ownership before closing handles. If close fails,
                 # leave the journal intact; never attempt a second close on stale handles.
                 closing=guard
+                native=child.native
                 guard=None; child=None
                 closing.close()
                 # Only clear the journal after local termination is confirmed.
                 journal.unlink()
                 log=cwd/"attempt.log"
-                if log.is_file() and not log.is_symlink() and log.stat().st_size<=8192 and time.monotonic()<deadline:
-                    try:call("log",text=log.read_bytes().decode("utf-8",errors="replace"))
+                if time.monotonic()<deadline:
+                    python_log=log.read_bytes()[:4096] if log.is_file() and not log.is_symlink() and log.stat().st_size<=8192 else b""
+                    data=python_log+bytes(native.data)
+                    text=data.decode("utf-8",errors="replace").replace(client.credential,"[redacted]")
+                    text=text.encode("utf-8")[:8192].decode("utf-8",errors="ignore")
+                    try:call("log",text=text)
                     except (OSError,ApiError):pass
                 if canceled:
                     call("canceled")

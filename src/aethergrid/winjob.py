@@ -2,6 +2,9 @@
 import ctypes as C
 from ctypes import wintypes as W
 import subprocess
+import os
+import msvcrt
+from .native_log import NativeLog
 import time
 
 # Loaded only on Windows.
@@ -37,12 +40,20 @@ class WindowsChild:
         self.job=checked(create(None,None))
         self.handle=None
         thread=None
+        read_fd=write_fd=null_fd=None
         try:
             limits=ExtendedLimits()
             limits.BasicLimitInformation.LimitFlags=0x2000 # KILL_ON_JOB_CLOSE
             checked(setinfo(self.job,9,C.byref(limits),C.sizeof(limits)))
-            startup=subprocess.STARTUPINFO()
-            self.handle,thread,self.pid,_=_winapi.CreateProcess(argv[0],subprocess.list2cmdline(argv),None,None,False,0x00000004|0x08000000,env,str(cwd),startup)
+            read_fd,write_fd=os.pipe()
+            null_fd=os.open(os.devnull,os.O_RDONLY)
+            hwrite=msvcrt.get_osfhandle(write_fd);hnull=msvcrt.get_osfhandle(null_fd)
+            os.set_handle_inheritable(hwrite,True);os.set_handle_inheritable(hnull,True)
+            startup=subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESTDHANDLES,hStdInput=hnull,hStdOutput=hwrite,hStdError=hwrite,lpAttributeList={"handle_list":[hnull,hwrite]})
+            self.handle,thread,self.pid,_=_winapi.CreateProcess(argv[0],subprocess.list2cmdline(argv),None,None,True,0x00000004|0x08000000,env,str(cwd),startup)
+            os.close(write_fd);write_fd=None
+            os.close(null_fd);null_fd=None
+            self.native=NativeLog(os.fdopen(read_fd,"rb",buffering=0));read_fd=None
             checked(assign(self.job,self.handle))
             if resume(thread)==0xffffffff: raise C.WinError(C.get_last_error())
         except BaseException:
@@ -54,6 +65,8 @@ class WindowsChild:
             raise
         finally:
             if thread is not None: _winapi.CloseHandle(thread)
+            for fd in (read_fd,write_fd,null_fd):
+                if fd is not None:os.close(fd)
 
     def poll(self):
         if _winapi.WaitForSingleObject(self.handle,0)==0:
@@ -78,3 +91,4 @@ class WindowsChild:
             raise RuntimeError("child handle termination not confirmed")
         _winapi.CloseHandle(self.handle)
         close(self.job)
+        self.native.finish()

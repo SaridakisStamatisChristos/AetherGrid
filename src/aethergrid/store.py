@@ -571,7 +571,13 @@ class Store:
             row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()
             if boot is not None:
                 self._session(c,w,boot,active=True)
-                if c.execute("SELECT 1 FROM reservations WHERE worker=? LIMIT 1",(w,)).fetchone():return None
+                active=c.execute("SELECT attempts.*,jobs.spec FROM reservations JOIN attempts ON attempts.id=reservations.attempt JOIN jobs ON jobs.id=attempts.job WHERE reservations.worker=?",(w,)).fetchone()
+                if active:
+                    # Lost claim reply: return only an unstarted offer in this same
+                    # authenticated session. Never extend its original deadline.
+                    if active["state"]!="OFFERED" or row["status"] not in ("ACTIVE","DRAIN"):return None
+                    spec=decoded(active["spec"])
+                    return {"attempt":active["id"],"job":active["job"],"generation":active["generation"],"lease_ms":active["deadline"]-self.clock(),"spec":spec,"profile_fingerprint":self.fingerprints[spec["profile"]["id"]+":"+spec["profile"]["version"]],"resolved_inputs":self._inputs(c,active["job"])}
             if not row or row["boot"]=="idle" or row["status"]!="ACTIVE" or self.clock()-row["heartbeat"]>=self.freshness_ms:
                 return None
             if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1":

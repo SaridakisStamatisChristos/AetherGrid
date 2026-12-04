@@ -7,11 +7,13 @@ import sys
 import threading
 import time
 import psutil
+from .native_log import NativeLog
 
 class PosixChild:
     def __init__(self,argv,cwd,env):
-        self.proc=subprocess.Popen(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,shell=False)
+        self.proc=subprocess.Popen(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True,shell=False)
         self.pid=self.proc.pid
+        self.native=NativeLog(self.proc.stdout)
     def poll(self): return self.proc.poll()
     def terminate_tree(self):
         # The group was created by this runner. Trusted profiles may not detach.
@@ -33,8 +35,9 @@ class PosixChild:
         else:
             # Descendants are not permitted to outlive the fixed child.
             try: os.killpg(self.pid,0)
-            except ProcessLookupError: return
-            self.terminate_tree()
+            except ProcessLookupError: pass
+            else:self.terminate_tree()
+        self.native.finish()
 
 def launch(argv,cwd):
     env={k:os.environ[k] for k in ("SYSTEMROOT","WINDIR","TEMP","TMP","LANG","LC_ALL") if k in os.environ}

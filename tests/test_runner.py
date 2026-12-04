@@ -59,3 +59,14 @@ def test_owned_grandchild_tree(tmp_path):
         assert not alive
         assert child.poll() is not None
     finally:child.finish()
+
+def test_native_output_is_drained_and_bounded(tmp_path):
+    code="import os; os.write(1,b'OUT'+b'x'*300000); os.write(2,b'ERR'+b'y'*300000)"
+    child=launch([sys.executable,"-I","-c",code],tmp_path)
+    try:
+        until=time.monotonic()+10
+        while child.poll() is None and time.monotonic()<until:time.sleep(.02)
+        assert child.poll()==0
+    finally:child.finish()
+    assert len(child.native.data)==4096 and child.native.data.startswith(b"OUT")
+    assert child.native.discarded==600006-4096

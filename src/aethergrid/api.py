@@ -264,7 +264,9 @@ class Handler(BaseHTTPRequestHandler):
                     result=s.complete(w,a,body["generation"],body["manifest"],boot=boot)
                 elif action=="log":
                     fields(body,("generation","text"))
-                    result=s.record_log(w,a,body["generation"],body["text"],boot=boot)
+                    text=body["text"]
+                    if type(text) is str:text=text.replace(self.bearer(),"[redacted]")
+                    result=s.record_log(w,a,body["generation"],text,boot=boot)
                 elif action=="fail":
                     fields(body,("generation","reason","transient"))
                     result=s.fail(w,a,body["generation"],body["reason"],body["transient"],boot=boot)

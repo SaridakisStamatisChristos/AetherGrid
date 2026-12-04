@@ -37,6 +37,7 @@ on:
       - 'tests/test_worker_loss.py'
       - 'src/aethergrid/winjob.py'
       - 'src/aethergrid/runner.py'
+      - 'src/aethergrid/native_log.py'
       - 'src/aethergrid/cli.py'
       - 'src/aethergrid/child.py'
       - 'src/aethergrid/hardware.py'
