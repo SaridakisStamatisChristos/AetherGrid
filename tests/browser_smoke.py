@@ -1,0 +1,87 @@
+"""Run explicitly with Playwright installed; no fake worker or browser state."""
+import os
+from pathlib import Path
+import tempfile
+import threading
+import subprocess
+import sys
+import uuid
+import time
+from playwright.sync_api import sync_playwright
+from aethergrid.store import Store
+from aethergrid.api import ApiServer
+from aethergrid.tls import create_pki
+from aethergrid.client import Client
+from aethergrid.hardware import inventory
+from aethergrid.worker import private_write
+from aethergrid.domain import canonical,job
+
+def main():
+    out=Path(os.environ.get("AETHERGRID_SCREENSHOTS","evidence/screenshots")).resolve()
+    out.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td);pki=root/"pki";pin=create_pki(pki,"127.0.0.1")
+        s=Store(root/"coordinator");server=ApiServer(("127.0.0.1",0),s,pki)
+        admin=server.auth.initialize()
+        thread=threading.Thread(target=server.serve_forever);thread.start()
+        op=Client("127.0.0.1",server.server_port,pki/"ca.pem",pin,admin)
+        endpoint=f"https://127.0.0.1:{server.server_port}"
+        processes=[]
+        try:
+            for i in range(2):
+                directory=root/f"node-{i}";directory.mkdir()
+                caps={"cpu_slots":1,"memory_mib":256,"scratch_mib":64}
+                boot=str(uuid.uuid4())
+                pair=op.call("/v1/enrollments",{"ttl_ms":60000})["token"]
+                enrollment=Client("127.0.0.1",server.server_port,pki/"ca.pem",pin,pair).call("/v1/workers/enroll",{"inventory":inventory(directory,**caps),"boot":boot})
+                private_write(directory/"worker.json",canonical({"host":"127.0.0.1","port":server.server_port,"ca":str(pki/"ca.pem"),"pin":pin,"credential":enrollment["credential"],"boot":boot,"worker":enrollment["worker"],"caps":caps}))
+                processes.append(subprocess.Popen([sys.executable,"-m","aethergrid.cli","worker","run","--config",str(directory/"worker.json")]))
+            with sync_playwright() as pw:
+                browser=pw.chromium.launch(headless=True)
+                # Isolated fixture browser only: private test CA is not in Chromium trust store.
+                # Production clients use verified CA and fingerprint; HTTP client above validates both.
+                ctx=browser.new_context(ignore_https_errors=True,viewport={"width":1280,"height":720},accept_downloads=True)
+                page=ctx.new_page()
+                page.goto(endpoint)
+                page.locator("#credential").fill(admin)
+                page.get_by_role("button",name="Connect",exact=True).click()
+                page.get_by_role("heading",name="Grid overview").wait_for()
+                page.screenshot(path=str(out/"01-overview.png"),full_page=True)
+                page.get_by_role("button",name="Nodes",exact=True).click()
+                page.get_by_role("heading",name="Worker inventory").wait_for()
+                assert page.locator("tbody tr").count()==2
+                page.screenshot(path=str(out/"02-nodes.png"),full_page=True)
+                page.get_by_role("button",name="Experiments",exact=True).click()
+                page.get_by_role("heading",name="Scientific experiments").wait_for()
+                page.screenshot(path=str(out/"03-experiment-form.png"),full_page=True)
+                page.get_by_role("button",name="Submit workflow").click()
+                page.get_by_role("heading",name="Job monitor").wait_for()
+                deadline=time.monotonic()+30
+                while time.monotonic()<deadline:
+                    rows=op.call("/v1/jobs")
+                    if len(rows)==4 and all(x["state"]=="SUCCEEDED" for x in rows):break
+                    time.sleep(.2)
+                assert len(rows)==4 and all(x["state"]=="SUCCEEDED" for x in rows)
+                page.get_by_role("button",name=rows[0]["name"],exact=True).click()
+                page.get_by_role("button",name="Download verified output").wait_for()
+                page.screenshot(path=str(out/"04-job-detail.png"),full_page=True)
+                with page.expect_download() as downloaded:
+                    page.get_by_role("button",name="Download verified output").click()
+                assert downloaded.value.suggested_filename.endswith(".blob")
+                page.set_viewport_size({"width":390,"height":844})
+                page.get_by_role("button",name="Overview",exact=True).click()
+                page.get_by_role("heading",name="Grid overview").wait_for()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.screenshot(path=str(out/"05-mobile.png"),full_page=True)
+                page.get_by_role("button",name="Sign out").click()
+                page.get_by_role("heading",name="Operator access").wait_for()
+                assert page.evaluate("localStorage.length")==0
+                ctx.close();browser.close()
+        finally:
+            for p in processes:
+                if p.poll() is None:p.terminate()
+            for p in processes:
+                try:p.wait(timeout=5)
+                except subprocess.TimeoutExpired:p.kill();p.wait(timeout=5)
+            server.shutdown();server.server_close();thread.join();s.close()
+if __name__=="__main__":main()

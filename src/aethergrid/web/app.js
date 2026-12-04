@@ -10,7 +10,7 @@ async function api(path,body,key){
  if(body!==undefined){options.method="POST";options.headers["Content-Type"]="application/json";if(csrf)options.headers["X-CSRF-Token"]=csrf;if(key)options.headers["Idempotency-Key"]=key;options.body=JSON.stringify(body)}
  const r=await fetch(path,options);const value=await r.json();if(!r.ok)throw new Error(value.code||"Request failed");return value;
 }
-function showSession(on){$("login").hidden=on;$("studio").hidden=!on;$("logout").hidden=!on;if(timer)clearInterval(timer);if(on){refresh();timer=setInterval(refresh,3000)}}
+function showSession(on){$("login").hidden=on;$("studio").hidden=!on;$("logout").hidden=!on;if(timer)clearInterval(timer);if(on){refresh();timer=setInterval(()=>{if(view!=="experiments"&&!content.contains(document.activeElement))refresh()},3000)}}
 $("login-form").onsubmit=async e=>{e.preventDefault();try{const credential=$("credential").value;$("credential").value="";csrf=(await api("/v1/session/login",{credential})).csrf;error.textContent="";showSession(true)}catch(e){error.textContent=e.message}};
 $("logout").onclick=async()=>{try{await api("/v1/session/logout",{});csrf=null;showSession(false)}catch(e){error.textContent=e.message}};
 $("theme").onclick=()=>document.body.classList.toggle("light");
