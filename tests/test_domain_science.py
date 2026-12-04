@@ -6,7 +6,7 @@ from aethergrid.domain import job,validate_job,canonical,ContractError
 from aethergrid.science import pi,partition,reduce_pi,grid
 
 def test_example():
-    spec=json.loads(Path("examples/pi-job.json").read_text())
+    spec=json.loads((Path(__file__).resolve().parents[1]/"examples"/"pi-job.json").read_text())
     assert canonical(validate_job(spec))==canonical(spec)
 
 @pytest.mark.parametrize("changes",[

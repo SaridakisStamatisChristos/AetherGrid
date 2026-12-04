@@ -23,7 +23,7 @@ def inventory(root,cpu_slots=None,memory_mib=None,scratch_mib=None):
     os_name={"Windows":"windows","Linux":"linux"}.get(platform.system())
     arch={"amd64":"x86_64","x86_64":"x86_64","aarch64":"aarch64","arm64":"aarch64","i386":"x86","i686":"x86","x86":"x86"}.get(platform.machine().lower())
     if not os_name or not arch: raise ContractError("unsupported platform")
-    return {"capacity":caps,"available":{"cpu_slots":caps["cpu_slots"],"memory_mib":max(0,min(caps["memory_mib"],mem.available//MIB-reserve)),"scratch_mib":max(0,min(caps["scratch_mib"],disk.free//MIB-512))},"os":os_name,"arch":arch,"tags":[],"profiles":list(installed_profiles()),"fingerprints":installed_profiles(),"sensors":sensors(root)}
+    return {"capacity":caps,"available":{"cpu_slots":caps["cpu_slots"],"memory_mib":max(0,min(caps["memory_mib"],mem.available//MIB-reserve)),"scratch_mib":max(0,min(caps["scratch_mib"],disk.free//MIB-512))},"os":os_name,"arch":arch,"tags":[],"profiles":list(installed_profiles(root)),"fingerprints":installed_profiles(root),"sensors":sensors(root)}
 
 def sensors(root):
     m=psutil.virtual_memory()

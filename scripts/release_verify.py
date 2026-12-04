@@ -24,6 +24,11 @@ def main():
         run(py,"-I","-m","aethergrid.cli","doctor",env=clean,cwd=tmp)
         run(py,"-I","-m","aethergrid.cli","compute-local",ROOT/"examples/pi-job.json",env=clean,cwd=tmp)
         run(py,"-m","pytest","-q",ROOT/"tests","--junitxml",out/"junit.xml",env=clean,cwd=tmp)
+        fixture_dist=tmp/"fixture-dist";fixture_dist.mkdir()
+        run(sys.executable,"-m","build","--wheel","--no-isolation","--outdir",fixture_dist,ROOT/"adapters/fixture",cwd=ROOT)
+        fixture_wheel=next(fixture_dist.glob("*.whl"))
+        run(py,"-m","pip","install","--no-index","--no-deps",fixture_wheel,env=clean,cwd=tmp)
+        run(py,"-I",ROOT/"tests/adapter_smoke.py",env=clean,cwd=tmp)
         run(py,"-I",ROOT/"scripts/license_inventory.py",out/"licenses",env=clean,cwd=tmp)
         report={"sha":os.environ.get("GITHUB_SHA"),"platform":platform.platform(),"python":sys.version,"install":"fresh wheel install with --no-index, path includes space and Unicode","packages":[{"name":p.name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"size":p.stat().st_size} for p in wheels+sources]}
         (out/"release.json").write_text(json.dumps(report,indent=2),encoding="utf-8")

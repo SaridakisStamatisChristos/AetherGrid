@@ -5,6 +5,7 @@ on:
     branches: ['feature/**']
     paths:
       - '.github/workflows/release-qualification.yml'
+      - 'scripts/release_verify.py'
 permissions:
   contents: read
 jobs:

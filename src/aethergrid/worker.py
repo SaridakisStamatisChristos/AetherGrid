@@ -71,7 +71,7 @@ def work_loop(client,root,journal,boot,report,once,stop):
                     if exc.status!=503 or attempt==2:raise
                 time.sleep(.05)
         profile_key=spec["profile"]["id"]+":"+spec["profile"]["version"]
-        if grant.get("profile_fingerprint")!=installed_profiles().get(profile_key):
+        if grant.get("profile_fingerprint")!=installed_profiles(root).get(profile_key):
             call("fail",reason="PROFILE_MISMATCH",transient=False)
             if once:return False
             continue

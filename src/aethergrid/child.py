@@ -46,6 +46,9 @@ def run_profile(spec):
     if spec["profile"]["id"]=="render_frames":
         from .render import render_range
         result=render_range(spec["parameters"])
+    elif spec["profile"]["id"]=="adapter_fixture":
+        from aethergrid_adapter_fixture import transform
+        result=transform(Path("input.bin").read_bytes())
     elif spec["profile"]["id"]=="file_transform":
         data=Path("input.bin").read_bytes()
         result=data.upper() if spec["parameters"]["operation"]=="ascii_upper" else data[::-1]

@@ -45,6 +45,9 @@ def main():
     parser=argparse.ArgumentParser(prog="aethergrid")
     cmd=parser.add_subparsers(dest="cmd",required=True)
     cmd.add_parser("doctor")
+    profile=cmd.add_parser("profile").add_subparsers(dest="action",required=True)
+    p=profile.add_parser("approve-fixture");p.add_argument("--data-dir",required=True)
+    p=profile.add_parser("list");p.add_argument("--data-dir",required=True)
     local=cmd.add_parser("compute-local")
     local.add_argument("spec")
     co=cmd.add_parser("coordinator").add_subparsers(dest="action",required=True)
@@ -106,6 +109,9 @@ def main():
         if args.cmd=="doctor":
             from .hardware import inventory,sensors
             print_json({"python":platform.python_version(),"ffmpeg":shutil.which("ffmpeg"),"inventory":inventory(Path.cwd()),"sensors":sensors(Path.cwd())})
+        elif args.cmd=="profile":
+            from .profiles import approve_fixture,installed_profiles
+            print_json(approve_fixture(args.data_dir) if args.action=="approve-fixture" else installed_profiles(args.data_dir))
         elif args.cmd=="compute-local":
             print_json(execute(validate_job(read(args.spec))))
         elif args.cmd=="backup":

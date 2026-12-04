@@ -9,7 +9,7 @@ import sqlite3
 import time
 import threading
 import uuid
-from .domain import canonical, digest, validate_job, resources, strings, name, integer, Conflict, ContractError, RESOURCES, sha
+from .domain import canonical, digest, validate_job, resources, strings, name, integer, Conflict, ContractError, RESOURCES, sha, PROFILE_OUTPUT
 
 TERMINAL=("SUCCEEDED","FAILED","CANCELED")
 ACTIVE=("LEASED","RUNNING","CANCEL_REQUESTED")
@@ -94,7 +94,7 @@ class Store:
         self.hold_ms=integer(hold_ms,0,60000)
         self.blob_lock=threading.RLock()
         from .profiles import installed_profiles
-        self.fingerprints=installed_profiles()
+        self.fingerprints=installed_profiles(self.root)
         self.lock=open(self.root/"coordinator.lock","a+b")
         try:
             if os.name=="nt":
@@ -443,7 +443,7 @@ class Store:
             raise ContractError("unsupported platform")
         strings(i["tags"])
         profiles=i["profiles"]
-        if type(profiles) is not list or any(type(p) is not str or p not in set(self.fingerprints) for p in profiles) or len(set(profiles))!=len(profiles):
+        if type(profiles) is not list or any(type(p) is not str or p not in {key+":1" for key in PROFILE_OUTPUT} for p in profiles) or len(set(profiles))!=len(profiles):
             raise ContractError("invalid approved profiles")
         hashes=i["fingerprints"]
         if type(hashes) is not dict or set(hashes)!=set(profiles):raise ContractError("missing profile fingerprint")

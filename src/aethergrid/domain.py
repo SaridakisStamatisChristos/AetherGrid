@@ -13,7 +13,7 @@ class Conflict(RuntimeError):
 
 MAX_JSON = 65536
 MAX_U64 = (1 << 64) - 1
-PROFILE_OUTPUT = {"monte_carlo_pi": "result.json", "grid_search": "result.json", "render_frames": "frames.zip", "file_transform":"result.bin", "pi_reduce":"result.json"}
+PROFILE_OUTPUT = {"monte_carlo_pi": "result.json", "grid_search": "result.json", "render_frames": "frames.zip", "file_transform":"result.bin", "pi_reduce":"result.json","adapter_fixture":"result.bin"}
 RESOURCES = ("cpu_slots", "memory_mib", "scratch_mib")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
@@ -96,6 +96,9 @@ def validate_parameters(profile, p):
         integer(p["count"],1,12)
         if p["start"]+p["count"]>120:
             raise ContractError("frame range outside scene")
+    elif profile=="adapter_fixture":
+        fields(p,("operation",))
+        if p["operation"]!="xor_a5":raise ContractError("unapproved fixture operation")
     elif profile=="file_transform":
         fields(p,("operation",))
         if p["operation"] not in ("ascii_upper","reverse"):raise ContractError("unapproved transform")
@@ -136,7 +139,7 @@ def validate_job(value):
             if item["job"] not in value["dependencies"]:raise ContractError("input requires dependency")
         else:raise ContractError("invalid input reference")
     if len(set(n.lower() for n in names))!=len(names):raise ContractError("duplicate input name")
-    if p["id"]=="file_transform":
+    if p["id"] in ("file_transform","adapter_fixture"):
         if names!=["input.bin"]:raise ContractError("transform requires input.bin")
     elif p["id"]=="pi_reduce":
         n=(value["parameters"]["count"]+value["parameters"]["shard_size"]-1)//value["parameters"]["shard_size"]
@@ -169,7 +172,7 @@ def job(profile="monte_carlo_pi", parameters=None, **changes):
         parameters=parameters if parameters is not None else {"seed":42,"start":0,"count":100},
         resources={"cpu_slots":1,"memory_mib":128,"scratch_mib":64},
         requirements={"os":[],"arch":[],"tags":[]}, inputs=[],
-        outputs=[{"name":PROFILE_OUTPUT[profile],"max_bytes":1048576 if profile in ("file_transform","render_frames") else 4096}], priority=0,
+        outputs=[{"name":PROFILE_OUTPUT[profile],"max_bytes":1048576 if profile in ("file_transform","render_frames","adapter_fixture") else 4096}], priority=0,
         timeout_ms=60000,max_attempts=3,retry_policy="pure",dependencies=[])
     base.update(changes)
     return validate_job(base)
