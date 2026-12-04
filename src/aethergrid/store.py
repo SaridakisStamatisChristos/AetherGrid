@@ -82,7 +82,7 @@ def decoded(row):
     return json.loads(row)
 
 class Store:
-    def __init__(self, directory, *, clock=now_ms, wall=wall_ms, lease_ms=30000, freshness_ms=15000, storage_quota_bytes=2**30, max_pending_jobs=10000,hold_wait_ms=30000,hold_ms=10000):
+    def __init__(self, directory, *, clock=now_ms, wall=wall_ms, lease_ms=30000, freshness_ms=15000, storage_quota_bytes=2**30, max_pending_jobs=10000,hold_wait_ms=30000,hold_ms=10000,db_quota_bytes=512*1024**2,log_quota_bytes=64*1024**2,max_total_jobs=100000):
         self.root=Path(directory)
         self.root.mkdir(parents=True,exist_ok=True)
         self.path=self.root/"state.sqlite3"
@@ -94,6 +94,9 @@ class Store:
         self.max_pending_jobs=integer(max_pending_jobs,1,1000000)
         self.hold_wait_ms=integer(hold_wait_ms,0,600000)
         self.hold_ms=integer(hold_ms,0,60000)
+        self.db_quota_bytes=integer(db_quota_bytes,4*1024**2,2**40)
+        self.log_quota_bytes=integer(log_quota_bytes,0,self.db_quota_bytes//2)
+        self.max_total_jobs=integer(max_total_jobs,1,10000000)
         self.blob_lock=threading.RLock()
         from .profiles import installed_profiles
         self.fingerprints=installed_profiles(self.root)
@@ -141,6 +144,13 @@ class Store:
         c.row_factory=sqlite3.Row
         c.execute("PRAGMA foreign_keys=ON")
         c.execute("PRAGMA synchronous=FULL")
+        page_size=c.execute("PRAGMA page_size").fetchone()[0]
+        if c.execute("PRAGMA page_count").fetchone()[0]*page_size>self.db_quota_bytes:
+            c.close()
+            raise OverflowError("existing database exceeds configured quota")
+        c.execute("PRAGMA max_page_count="+str(self.db_quota_bytes//page_size))
+        c.execute("PRAGMA journal_size_limit=8388608")
+        c.execute("PRAGMA wal_autocheckpoint=256")
         try:
             yield c
         finally:
@@ -163,6 +173,14 @@ class Store:
         c.execute("INSERT INTO events(at,kind,entity,details) VALUES(?,?,?,?)",(self.wall(),kind,entity,canonical(details).decode()))
 
     def _insert(self,c,spec,job_id):
+        # Admission headroom for terminal transitions and stored receipts.
+        page_size=c.execute("PRAGMA page_size").fetchone()[0]
+        used=(c.execute("PRAGMA page_count").fetchone()[0]-c.execute("PRAGMA freelist_count").fetchone()[0])*page_size
+        pending=c.execute("SELECT COUNT(*) FROM jobs WHERE state NOT IN ('SUCCEEDED','FAILED','CANCELED')").fetchone()[0]
+        if used+(pending+1)*32768+len(canonical(spec))>self.db_quota_bytes*3//4:
+            raise OverflowError("database admission headroom")
+        if c.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]>=self.max_total_jobs:
+            raise OverflowError("total retained job quota")
         if c.execute("SELECT COUNT(*) FROM jobs WHERE state NOT IN ('SUCCEEDED','FAILED','CANCELED')").fetchone()[0]>=self.max_pending_jobs:
             raise OverflowError('pending job quota')
         for d in spec["dependencies"]:
@@ -780,7 +798,10 @@ class Store:
             self._owned(c,w,a,g,("STARTED","CANCEL_REQUESTED"),boot)
             old=c.execute("SELECT text FROM attempt_logs WHERE attempt=?",(a,)).fetchone()
             if old and old[0]!=text:raise Conflict("different attempt log")
-            c.execute("INSERT OR IGNORE INTO attempt_logs VALUES(?,?)",(a,text))
+            if not old:
+                used=c.execute("SELECT COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM attempt_logs").fetchone()[0]
+                if used+len(text.encode("utf-8"))>self.log_quota_bytes:raise OverflowError("retained log quota")
+                c.execute("INSERT INTO attempt_logs VALUES(?,?)",(a,text))
         return {"bytes":len(text.encode("utf-8"))}
 
     def job_logs(self,j):
@@ -867,7 +888,14 @@ class Store:
     def storage_status(self):
         from .cas import usage
         with self.blob_lock:
-            return {"bytes":usage(self.root),"quota_bytes":self.storage_quota_bytes}
+            with self.connection() as c:
+                log_bytes=c.execute("SELECT COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM attempt_logs").fetchone()[0]
+                db_bytes=c.execute("PRAGMA page_count").fetchone()[0]*c.execute("PRAGMA page_size").fetchone()[0]
+                jobs=c.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            wal=self.path.with_name(self.path.name+"-wal")
+            try:wal_bytes=wal.stat().st_size
+            except FileNotFoundError:wal_bytes=0
+            return {"bytes":usage(self.root),"quota_bytes":self.storage_quota_bytes,"db_bytes":db_bytes,"db_quota_bytes":self.db_quota_bytes,"wal_bytes":wal_bytes,"log_bytes":log_bytes,"log_quota_bytes":self.log_quota_bytes,"retained_jobs":jobs,"max_total_jobs":self.max_total_jobs}
 
     def complete(self,w,a,g,manifest,*,boot=None):
         from .cas import verify

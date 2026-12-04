@@ -4,6 +4,7 @@ import ipaddress
 import json
 import re
 import ssl
+import sqlite3
 import threading
 import uuid
 from urllib.parse import urlsplit,parse_qs
@@ -380,6 +381,8 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError: status,code=404,"NOT_FOUND"
         except OverflowError: status,code=413,"TOO_LARGE"
         except (ValueError,TypeError,RecursionError): status,code=422,"INVALID_CONTRACT"
+        except sqlite3.Error as exc:
+            status,code=(413,"STORAGE_FULL") if getattr(exc,"sqlite_errorcode",None)==sqlite3.SQLITE_FULL else (503,"UNAVAILABLE")
         except (OSError,TimeoutError): status,code=503,"UNAVAILABLE"
         except Exception: status,code=500,"INTERNAL"
         self.send_json(status,{"code":code,"message":code,"request_id":str(uuid.uuid4()),"details":{}})

@@ -61,6 +61,9 @@ def main():
     serve.add_argument("--listen-lan",action="store_true")
     serve.add_argument("--storage-quota-bytes",type=int,default=2**30)
     serve.add_argument("--max-pending-jobs",type=int,default=10000)
+    serve.add_argument("--db-quota-bytes",type=int,default=512*1024**2)
+    serve.add_argument("--log-quota-bytes",type=int,default=64*1024**2)
+    serve.add_argument("--max-total-jobs",type=int,default=100000)
     serve.add_argument("--hold-wait-ms",type=int,default=30000)
     serve.add_argument("--hold-ms",type=int,default=10000)
     enroll=cmd.add_parser("enroll").add_subparsers(dest="action",required=True).add_parser("create")
@@ -144,7 +147,7 @@ def main():
                 finally:store.close()
             else:
                 if not (root/"state.sqlite3").is_file():raise ValueError("initialize coordinator first")
-                store=Store(root,storage_quota_bytes=args.storage_quota_bytes,max_pending_jobs=args.max_pending_jobs,hold_wait_ms=args.hold_wait_ms,hold_ms=args.hold_ms)
+                store=Store(root,storage_quota_bytes=args.storage_quota_bytes,max_pending_jobs=args.max_pending_jobs,hold_wait_ms=args.hold_wait_ms,hold_ms=args.hold_ms,db_quota_bytes=args.db_quota_bytes,log_quota_bytes=args.log_quota_bytes,max_total_jobs=args.max_total_jobs)
                 try:
                     server=ApiServer((args.host,args.port),store,root/"pki",listen_lan=args.listen_lan)
                     stop=threading.Event()
