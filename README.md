@@ -19,7 +19,7 @@ flowchart LR
 
 ## Current working surfaces
 
-- Five built-in approved profiles: indexed Monte Carlo, grid search, frame rendering, binary transformation and exact-rational pi reduction.
+- Six built-in approved profiles: indexed Monte Carlo, grid search, frame rendering, binary transformation, exact-rational pi reduction and worker-side verified MP4 assembly (requires local FFmpeg).
 - Immutable input imports, upstream dependencies, durable canonical scientific experiments and verified result provenance.
 - Operator Python SDK, separately installable explicitly approved external fixture, experiment CSV output and rendering CLI.
 - Atomic workflows, transactional reservations, generation fencing and bounded retry.
@@ -77,3 +77,7 @@ Closure II introduces immutable inputs, a real distributed reducer, durable expe
 - [Original handoff](docs/master-handoff.md), [current acceptance ledger](docs/evidence.md), [OpenAPI document](src/aethergrid/openapi.json).
 
 Full release qualification is rerun for the consolidated revision. No release, license selection or merge is implied by green CI. Manual visual review, independent assurance, deployment evidence and the remaining specification gaps are explicitly tracked.
+
+## Closure implementation update
+
+The worker-side MP4 assembly is a real DAG reducer. [Actual rendered video and manifest](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47305779338) at `917f6fee` demonstrate ten frame ranges followed by an accepted assembly receipt. The updated SDK verifies decoded output before publishing locally. New runtime protection includes bounded native output drain, replay of lost unstarted offers, SQLite page/retained-job/log limits, positive cleanup proof, full operator response schemas and CLI workflow/artifact inspection. See [final acceptance checklist](docs/release-checklist.md) and [adversarial review](docs/adversarial-review.md). Prior evidence is revision-specific; final consolidated qualification is required.

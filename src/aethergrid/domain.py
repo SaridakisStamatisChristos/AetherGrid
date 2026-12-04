@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import uuid
+from typing import Any
 
 class ContractError(ValueError):
     pass
@@ -19,7 +20,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
 DEVICES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1,10)), *(f"LPT{i}" for i in range(1,10))}
 
-def canonical(value, *, max_bytes=MAX_JSON):
+def canonical(value: Any, *, max_bytes: int=MAX_JSON) -> bytes:
     try:
         raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
     except (ValueError, TypeError, RecursionError) as exc:
@@ -28,30 +29,30 @@ def canonical(value, *, max_bytes=MAX_JSON):
         raise ContractError("JSON too large")
     return raw
 
-def digest(value, *, max_bytes=MAX_JSON):
+def digest(value: Any, *, max_bytes: int=MAX_JSON) -> str:
     return hashlib.sha256(canonical(value,max_bytes=max_bytes)).hexdigest()
 
-def integer(value, low, high):
+def integer(value: Any, low: int, high: int) -> int:
     if type(value) is not int or not low <= value <= high:
         raise ContractError(f"expected integer {low}..{high}")
     return value
 
-def fields(value, names):
+def fields(value: Any, names: tuple[str, ...]) -> dict[str, Any]:
     if type(value) is not dict or set(value) != set(names):
         raise ContractError("missing or unexpected fields")
     return value
 
-def name(value):
+def name(value: Any) -> str:
     if not isinstance(value, str) or not NAME.fullmatch(value) or value.endswith(".") or value.split(".")[0].upper() in DEVICES:
         raise ContractError("invalid logical name")
     return value
 
-def sha(value):
+def sha(value: Any) -> str:
     if not isinstance(value, str) or not DIGEST.fullmatch(value):
         raise ContractError("invalid digest")
     return value
 
-def identifier(value):
+def identifier(value: Any) -> str:
     try:
         if str(uuid.UUID(value)) != value:
             raise ValueError()
@@ -76,7 +77,7 @@ def resources(value, *, capacity=False):
         integer(value[k], 0 if capacity else 1, 2**31-1)
     return dict(value)
 
-def validate_parameters(profile, p):
+def validate_parameters(profile: str, p: Any) -> dict[str, Any]:
     if profile == "monte_carlo_pi":
         fields(p, ("seed", "start", "count"))
         integer(p["seed"], 0, MAX_U64)
@@ -116,7 +117,7 @@ def validate_parameters(profile, p):
         raise ContractError("unapproved profile")
     return p
 
-def validate_job(value):
+def validate_job(value: Any) -> dict[str, Any]:
     canonical(value)
     fields(value, ("schema_version","name","profile","parameters","resources","requirements","inputs","outputs","priority","timeout_ms","max_attempts","retry_policy","dependencies"))
     integer(value["schema_version"], 1, 1)
@@ -172,9 +173,9 @@ def validate_job(value):
         raise ContractError("invalid retry policy")
     return json.loads(canonical(value))
 
-def job(profile="monte_carlo_pi", parameters=None, **changes):
+def job(profile: str="monte_carlo_pi", parameters: dict[str, Any] | None=None, **changes: Any) -> dict[str, Any]:
     if not isinstance(profile,str) or profile not in PROFILE_OUTPUT:raise ContractError("unapproved profile")
-    base = dict(schema_version=1, name=profile, profile={"id":profile,"version":"1"},
+    base: dict[str, Any] = dict(schema_version=1, name=profile, profile={"id":profile,"version":"1"},
         parameters=parameters if parameters is not None else {"seed":42,"start":0,"count":100},
         resources={"cpu_slots":1,"memory_mib":128,"scratch_mib":64},
         requirements={"os":[],"arch":[],"tags":[]}, inputs=[],

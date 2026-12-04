@@ -1,6 +1,6 @@
 # Operator adapter contract v1
 
-The runnable fixture is `examples/adapter_file_transform.py`, using `aethergrid.sdk.Grid` to import bytes, submit a fixed locally installed profile, wait for a terminal receipt and download verified bytes. The SDK operates over authenticated pinned TLS. It cannot register or install executable code on remote machines. There are five built-in approved profiles at this checkpoint, including `file_transform:1` and `pi_reduce:1`.
+The runnable fixture is `examples/adapter_file_transform.py`, using `aethergrid.sdk.Grid` to import bytes, submit a fixed locally installed profile, wait for a terminal receipt and download verified bytes. The SDK operates over authenticated pinned TLS. It cannot register or install executable code on remote machines. There are six built-in approved profiles at this checkpoint (including the FFmpeg-capable assembly reducer), including `file_transform:1` and `pi_reduce:1`.
 
 `examples/adapter-manifests.json` describes eight illustrative sibling-engine mappings. They are integration design examples, not executable registrations or claims that the actual sibling repositories are supported. Each actual integration needs a locally installed, explicitly approved implementation with its own validation, version, runtime fingerprint, resource and output contract. No job can specify executable paths, shell commands, package installers or URLs.
 
@@ -8,7 +8,7 @@ Immutable input references are either `{name,digest,size}` for imported/accepted
 
 ## Separately installed fixture
 
-The optional sixth approved profile is the separately packaged `adapters/fixture` example (`xor_a5`). Install only on authorized hosts, using the existing pinned build environment:
+The optional seventh approved profile is the separately packaged `adapters/fixture` example (`xor_a5`). Install only on authorized hosts, using the existing pinned build environment:
 
 ```sh
 python -m pip install --no-build-isolation --no-deps adapters/fixture

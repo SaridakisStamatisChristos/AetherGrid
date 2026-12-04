@@ -81,7 +81,7 @@ Operator imports immutable bytes with `aethergrid artifact import FILE --ca CA -
 
 Use `aethergrid experiment run examples/pi-sweep.json --ca CA --fingerprint PIN --csv results.csv` for canonical durable pi experiments with a real worker reducer. Run `aethergrid experiment list` or `aethergrid experiment status ID` with the same network options. Re-submission of identical seed, trial count and shard size returns the existing experiment. Max 64 shards. The old optional --key flag is retained for CLI compatibility but canonical identity controls reuse.
 
-`aethergrid render run examples/render-demo.json --ca CA --fingerprint PIN --key render-demo --out pi.mp4` submits a durable render workflow and verifies/assembles its 120 frames with locally installed FFmpeg. Use the same key and spec to reuse completed jobs; output must be a new path. Currently the fixture is 1280x720, 12 fps, 10 seconds, with shard size 1–12. Encoding runs on the operator machine. See [adapter contract](adapters.md).
+`aethergrid render run examples/render-demo.json --ca CA --fingerprint PIN --key render-demo --out pi.mp4` submits a durable render workflow and verifies/assembles its 120 frames with locally installed FFmpeg. Use the same key and spec to reuse completed jobs; output must be a new path. Currently the fixture is 1280x720, 12 fps, 10 seconds, with shard size 1–12. An eligible worker with local FFmpeg and ffprobe assembles and verifies the MP4 as a final DAG reducer job. The operator downloads the accepted digest and independently verifies decoded order and timing before publishing the local file. See [adapter contract](adapters.md).
 
 ## Current maintenance commands
 
@@ -100,7 +100,7 @@ aethergrid storage gc-plan --ca grid-data/pki/ca.pem --fingerprint PIN
 aethergrid storage gc-collect --ca grid-data/pki/ca.pem --fingerprint PIN --confirm DIGEST
 ```
 
-Replace DIGEST with a reviewed eligible digest; never assume the preview is a reservation. The coordinator rechecks retention and all accepted/imported/resolved/live-stage references. No automatic GC or total SQLite/log-size quota is promised. Python stdout/stderr capture is bounded per attempt; native output capture is not comprehensive.
+Replace DIGEST with a reviewed eligible digest; never assume the preview is a reservation. The coordinator rechecks retention and all accepted/imported/resolved/live-stage references. No automatic destructive GC is enabled. Retained jobs and log bytes have explicit aggregate limits, and SQLite has a page cap. WAL and temporary-file overhead are not hard OS filesystem quotas. Python and native stdout/stderr capture are bounded per attempt.
 
 ## Authorized physical LAN acceptance (not yet executed)
 
@@ -119,3 +119,13 @@ aethergrid worker run --config worker-data/worker.json
 ```
 
 On the operator host run the existing experiment and render examples with `--host 192.168.1.10`, compare exact scientific counts and artifact digests against loopback, record overlapping attempt intervals, intentionally disconnect one enrolled worker, verify lease fencing and supervised recovery, then stop the cluster and verify backup/restore. Record OS, Python, build SHA and the measured results without credentials or network secrets. No firewall changes are automatic; restrict access to the authorized private subnet. Do not expose publicly. This is a test procedure, not deployment approval.
+
+## Additional closure controls
+
+Coordinator flags: `--db-quota-bytes` (default 512 MiB), `--log-quota-bytes` (64 MiB), `--max-total-jobs` (100000). These are in addition to the pending queue and CAS byte limits. Admission reserves estimated metadata headroom; SQLite's page cap is enforced on each connection. WAL, temporary files, backups and other files are not included in the hard page limit. Keep adequate free disk and monitor the storage view. Existing data over a configured limit fails closed. If the physical disk is exhausted, no software can guarantee successful new writes or terminal acknowledgments. No automatic history deletion is performed.
+
+Lost claim responses can replay only the same unstarted offer in its authenticated session, without extending its deadline. On normal cleanup, the worker persists proof of process-tree termination before deleting the local journal. A proven-clean journal can be automatically cleared; absence of a PID alone is never treated as proof. Unknown tree termination still requires explicit operator attestation, and quarantined coordinator sessions still require reconciliation. This is intentionally conservative.
+
+Native pipe capture retains the first 4096 bytes and drains the remainder without unbounded growth; Python profile log is also bounded. Combined uploaded text is capped at 8192 UTF-8 bytes and the current bearer token is redacted. Logs may be unavailable following disconnect or quota exhaustion. Do not write secrets in approved profile logs.
+
+New operator commands include `workflow submit FILE --key KEY`, `workflow list`, `workflow status ID`, `artifact list`, `metrics`, `ready`, `events`, `experiment preview FILE` with the usual network flags. SDK exposes the same operator surfaces including verified download, enrollment, worker controls and storage maintenance. An assembly-capable worker needs local FFmpeg/ffprobe with libx264; no runtime installation or executable override via job input is allowed. The coordinator can run without FFmpeg. Operator-side verification needs FFmpeg/ffprobe. The sample MP4 remains bounded to 1 MiB; non-fixture rendering is not promised.
