@@ -48,6 +48,7 @@ CREATE INDEX IF NOT EXISTS worker_reservations ON reservations(worker);
 CREATE INDEX IF NOT EXISTS job_queue ON jobs(state,retry_ms,seq);
 CREATE INDEX IF NOT EXISTS attempt_deadlines ON attempts(state,deadline);
 CREATE TABLE IF NOT EXISTS idempotency(key TEXT PRIMARY KEY, hash TEXT NOT NULL, job TEXT NOT NULL REFERENCES jobs(id));
+CREATE TABLE IF NOT EXISTS clone_keys(source TEXT NOT NULL REFERENCES jobs(id),key TEXT NOT NULL,job TEXT NOT NULL REFERENCES jobs(id),PRIMARY KEY(source,key));
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, entity TEXT NOT NULL, details TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS workflows(id TEXT PRIMARY KEY,hash TEXT NOT NULL,plan TEXT NOT NULL);
@@ -64,6 +65,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY);
 INSERT OR IGNORE INTO schema_migrations VALUES(1);
 INSERT OR IGNORE INTO schema_migrations VALUES(2);
 INSERT OR IGNORE INTO schema_migrations VALUES(3);
+INSERT OR IGNORE INTO schema_migrations VALUES(4);
 INSERT OR IGNORE INTO settings VALUES('paused','0');
 """
 
@@ -290,8 +292,16 @@ class Store:
             return [dict(row) for row in c.execute("SELECT id,seq,state,generation,reason,termination_confirmed,json_extract(spec,'$.name') AS name,json_extract(spec,'$.priority') AS priority FROM jobs WHERE "+" AND ".join(clauses)+" ORDER BY seq LIMIT ?",(*args,limit))]
 
     def clone(self,j,key):
-        row=self.get(j)
-        return self.submit(row["spec"],key)
+        name(key)
+        with self.tx() as c:
+            source=c.execute("SELECT spec FROM jobs WHERE id=?",(j,)).fetchone()
+            if source is None:raise KeyError(j)
+            old=c.execute("SELECT job FROM clone_keys WHERE source=? AND key=?",(j,key)).fetchone()
+            if old:return old[0]
+            result=self._insert(c,validate_job(decoded(source[0])),uid())
+            c.execute("INSERT INTO clone_keys VALUES(?,?,?)",(j,key,result))
+            self.event(c,"CLONE",result,{"source":j})
+            return result
 
     def metrics(self):
         with self.connection() as c:
@@ -806,8 +816,9 @@ class Store:
         from .cas import path,unsafe
         if confirmed is not True:raise ContractError("explicit GC confirmation required")
         integer(grace_seconds,3600,30*86400)
-        if type(digests) is not list or not 1<=len(digests)<=200 or len(set(digests))!=len(digests):raise ContractError("invalid GC selection")
+        if type(digests) is not list or not 1<=len(digests)<=200 :raise ContractError("invalid GC selection")
         for h in digests:sha(h)
+        if len(set(digests))!=len(digests):raise ContractError("duplicate GC selection")
         deleted=[];retained=[];cutoff=self.wall()/1000-grace_seconds
         with self.blob_lock:
             for h in digests:

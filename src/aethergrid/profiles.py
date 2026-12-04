@@ -20,12 +20,15 @@ def fingerprints():
 def fixture_fingerprint():
     """Fingerprint one fixed installed adapter; no job-controlled import name."""
     import importlib.util
-    from importlib.metadata import version,PackageNotFoundError
+    from importlib.metadata import distribution,PackageNotFoundError
     try:
-        if version("aethergrid-adapter-fixture")!="1.0.0":return None
+        dist=distribution("aethergrid-adapter-fixture")
+        if dist.version!="1.0.0":return None
         spec=importlib.util.find_spec("aethergrid_adapter_fixture")
         if spec is None or spec.origin is None:return None
-        raw=Path(spec.origin).read_bytes().replace(b"\r\n",b"\n")
+        expected=Path(dist.locate_file("aethergrid_adapter_fixture.py")).resolve()
+        if Path(spec.origin).resolve()!=expected:return None
+        raw=expected.read_bytes().replace(b"\r\n",b"\n")
         return hashlib.sha256(canonical({"profile":"adapter_fixture:1","distribution":"aethergrid-adapter-fixture:1.0.0","core":fingerprints()["file_transform:1"],"source":hashlib.sha256(raw).hexdigest()})).hexdigest()
     except (PackageNotFoundError,ImportError,OSError):return None
 
@@ -53,3 +56,16 @@ def installed_profiles(root=None):
             if h is not None and record=={"profile":"adapter_fixture:1","fingerprint":h}:
                 out["adapter_fixture:1"]=h
     return out
+
+def manifests(root):
+    from .domain import PROFILE_OUTPUT
+    hashes=installed_profiles(root)
+    params={
+        "monte_carlo_pi":{"seed":"uint64","start":"uint64","count":"integer 1..10000000"},
+        "grid_search":{"start":"integer -1000000000..1000000000","count":"integer 1..10000000","target":"integer -1000000000..1000000000"},
+        "render_frames":{"seed":"uint64","start":"integer 0..119","count":"integer 1..12"},
+        "file_transform":{"operation":["ascii_upper","reverse"]},
+        "pi_reduce":{"seed":"uint64","count":"integer 1..10000000","shard_size":"integer 1..10000000"},
+        "adapter_fixture":{"operation":["xor_a5"]}
+    }
+    return [{"schema_version":1,"id":key.split(":")[0],"version":"1","fingerprint":h,"parameters":params[key.split(":")[0]],"output":PROFILE_OUTPUT[key.split(":")[0]],"max_blob_bytes":1048576,"platforms":["linux","windows"],"retry_policy":"pure"} for key,h in sorted(hashes.items())]

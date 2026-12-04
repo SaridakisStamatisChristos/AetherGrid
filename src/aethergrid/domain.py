@@ -126,6 +126,13 @@ def validate_job(value):
     strings(req["os"], {"windows","linux"})
     strings(req["arch"], {"x86_64","aarch64","x86"})
     strings(req["tags"])
+    deps = value["dependencies"]
+    if type(deps) is not list or len(deps) > 256:
+        raise ContractError("invalid dependencies")
+    for dep in deps:
+        identifier(dep)
+    if len(set(deps)) != len(deps):
+        raise ContractError("duplicate dependency")
     inputs=value["inputs"]
     if type(inputs) is not list or len(inputs)>64:raise ContractError("invalid input list")
     names=[]
@@ -157,13 +164,6 @@ def validate_job(value):
     integer(value["max_attempts"], 1, 10)
     if value["retry_policy"] not in ("pure","none"):
         raise ContractError("invalid retry policy")
-    deps = value["dependencies"]
-    if type(deps) is not list or len(deps) > 256:
-        raise ContractError("invalid dependencies")
-    for dep in deps:
-        identifier(dep)
-    if len(set(deps)) != len(deps):
-        raise ContractError("duplicate dependency")
     return json.loads(canonical(value))
 
 def job(profile="monte_carlo_pi", parameters=None, **changes):

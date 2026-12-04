@@ -154,7 +154,12 @@ class Handler(BaseHTTPRequestHandler):
         n=int(lengths[0])
         if n>MAX_BODY:
             raise OverflowError()
-        data=self.rfile.read(n)
+        body=BoundedBody(self);parts=[];remaining=n
+        while remaining:
+            chunk=body.read(min(65536,remaining))
+            if not chunk:break
+            parts.append(chunk);remaining-=len(chunk)
+        data=b"".join(parts)
         if len(data)!=n:
             raise ContractError("truncated request")
         def unique(pairs):
@@ -275,7 +280,7 @@ class Handler(BaseHTTPRequestHandler):
                     result={"start":s.start,"renew":s.renew,"canceled":s.canceled}[action](w,a,body["generation"],boot=boot)
                 return self.send_json(200,result if result is not None else {"ok":True})
             self.actor("operator")
-            if post and path=="/v1/inputs":
+            if post and path in ("/v1/inputs","/v1/artifacts"):
                 h,size=self.transfer_metadata()
                 return self.send_json(201,s.import_blob(BoundedBody(self),h,size))
             if not post:
@@ -288,6 +293,11 @@ class Handler(BaseHTTPRequestHandler):
                 elif re.fullmatch(r"/v1/experiments/[0-9a-f]{64}",path):result=s.get_experiment(path.rsplit("/",1)[1])
                 elif path=="/v1/storage": result=s.storage_status()
                 elif path=="/v1/metrics": result=s.metrics()
+                elif path=="/v1/profiles":
+                    from .profiles import manifests
+                    result=manifests(s.root)
+                elif path=="/v1/openapi":
+                    result=json.loads((Path(__file__).parent/"openapi.json").read_bytes())
                 elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}/logs",path):result=s.job_logs(path.split("/")[3])
                 elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}/diagnostics",path):result=s.job_diagnostics(path.split("/")[3])
                 elif path=="/v1/storage/gc-plan": result=s.gc_plan()
