@@ -284,6 +284,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif path=="/v1/experiments": result=s.list_experiments()
                 elif re.fullmatch(r"/v1/experiments/[0-9a-f]{64}",path):result=s.get_experiment(path.rsplit("/",1)[1])
                 elif path=="/v1/storage": result=s.storage_status()
+                elif path=="/v1/metrics": result=s.metrics()
+                elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}/diagnostics",path):result=s.job_diagnostics(path.split("/")[3])
                 elif path=="/v1/storage/gc-plan": result=s.gc_plan()
                 elif re.fullmatch(r"/v1/artifacts/[0-9a-f]{64}/raw",path):
                     from .cas import verify
@@ -314,9 +316,10 @@ class Handler(BaseHTTPRequestHandler):
                     result={"digest":h,"size":row["size"],"base64":base64.b64encode(blob.read_bytes()).decode()}
                 elif path in ("/v1/jobs","/v1/events"):
                     q=parse_qs(p.query,strict_parsing=True)
-                    if set(q)-{"after","limit"} or any(len(v)!=1 for v in q.values()): raise ContractError("invalid pagination")
+                    allowed={"after","limit","state","search"} if path.endswith("jobs") else {"after","limit"}
+                    if set(q)-allowed or any(len(v)!=1 for v in q.values()): raise ContractError("invalid pagination")
                     after=int(q.get("after",["0"])[0]); limit=int(q.get("limit",["100"])[0])
-                    result=(s.list_jobs if path.endswith("jobs") else s.events)(after,limit)
+                    result=s.list_jobs(after,limit,state=q.get("state",[None])[0],search=q.get("search",[None])[0]) if path.endswith("jobs") else s.events(after,limit)
                 elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}",path): result=s.get(path.rsplit("/",1)[1])
                 else: raise KeyError(path)
                 return self.send_json(200,result)
@@ -336,6 +339,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path in ("/v1/scheduler/pause","/v1/scheduler/resume"):
                 fields(body,())
                 s.pause(path.endswith("pause")); result={"ok":True}
+            elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}/clone",path):
+                fields(body,())
+                result={"job":s.clone(path.split("/")[3],self.headers.get("Idempotency-Key",""))}
             elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}/cancel",path):
                 fields(body,())
                 result={"state":s.cancel(path.split("/")[3])}

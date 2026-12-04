@@ -266,11 +266,61 @@ class Store:
             ids=[row[0] for row in c.execute("SELECT id FROM experiments ORDER BY rowid DESC LIMIT ?",(limit,))]
         return [{"id":x["manifest"]["id"],"spec":x["manifest"]["spec"],"workflow":x["workflow"],"state":x["state"],"shard_count":len(x["manifest"]["shards"])} for x in (self.get_experiment(i) for i in ids)]
 
-    def list_jobs(self,after=0,limit=100):
+    def list_jobs(self,after=0,limit=100,*,state=None,search=None):
         integer(after,0,2**63-1)
         integer(limit,1,200)
+        clauses=["seq>?"];args=[after]
+        if state is not None:
+            if state not in ("BLOCKED","QUEUED","LEASED","RUNNING","RETRY_WAIT","CANCEL_REQUESTED",*TERMINAL):raise ContractError("invalid state filter")
+            clauses.append("state=?");args.append(state)
+        if search is not None:
+            if type(search) is not str or len(search)>96:raise ContractError("invalid search")
+            clauses.append("instr(lower(json_extract(spec,'$.name')),lower(?))>0");args.append(search)
         with self.connection() as c:
-            return [dict(row) for row in c.execute("SELECT id,seq,state,generation,reason,termination_confirmed,json_extract(spec,'$.name') AS name FROM jobs WHERE seq>? ORDER BY seq LIMIT ?",(after,limit))]
+            return [dict(row) for row in c.execute("SELECT id,seq,state,generation,reason,termination_confirmed,json_extract(spec,'$.name') AS name,json_extract(spec,'$.priority') AS priority FROM jobs WHERE "+" AND ".join(clauses)+" ORDER BY seq LIMIT ?",(*args,limit))]
+
+    def clone(self,j,key):
+        row=self.get(j)
+        return self.submit(row["spec"],key)
+
+    def metrics(self):
+        with self.connection() as c:
+            c.execute("BEGIN")
+            counts={state:0 for state in ("BLOCKED","QUEUED","LEASED","RUNNING","RETRY_WAIT","CANCEL_REQUESTED",*TERMINAL)}
+            counts.update({r[0]:r[1] for r in c.execute("SELECT state,COUNT(*) FROM jobs GROUP BY state")})
+            attempts={r[0]:r[1] for r in c.execute("SELECT state,COUNT(*) FROM attempts GROUP BY state")}
+            reasons={r[0]:r[1] for r in c.execute("SELECT reason,COUNT(*) FROM attempts WHERE reason IS NOT NULL GROUP BY reason")}
+            paused=c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1"
+            reserved=dict(zip(RESOURCES,c.execute("SELECT COALESCE(SUM(cpu_slots),0),COALESCE(SUM(memory_mib),0),COALESCE(SUM(scratch_mib),0) FROM reservations").fetchone()))
+            capacity={k:0 for k in RESOURCES};fresh=0;total=0
+            samples=[]
+            for row in c.execute("SELECT inventory,status,boot,heartbeat FROM workers WHERE status!='REVOKED'"):
+                total+=1
+                if row["boot"]!="idle" and row["status"] in ("ACTIVE","DRAIN") and self.clock()-row["heartbeat"]<self.freshness_ms:
+                    fresh+=1;inv=decoded(row["inventory"])
+                    if row["status"]=="ACTIVE":
+                        for k in RESOURCES:capacity[k]+=inv["capacity"][k]
+                    if inv.get("sensors"):samples.append(inv["sensors"])
+            cpu=[x["cpu_percent"] for x in samples if x["cpu_percent"] is not None]
+            return {"jobs":counts,"attempts":attempts,"failure_reasons":reasons,"paused":paused,"fresh_workers":fresh,"enrolled_workers":total,"capacity":capacity,"reserved":reserved,"sampled_cpu_mean":sum(cpu)/len(cpu) if cpu else None,"sampled_ram_bytes":sum(x["ram_bytes"] for x in samples) if samples else None,"sampled_available_ram_bytes":sum(x["available_ram_bytes"] for x in samples) if samples else None,"telemetry_workers":len(samples),"schema_version":c.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]}
+
+    def job_diagnostics(self,j):
+        row=self.get(j);spec=row["spec"]
+        result=[]
+        for w in self.list_workers():
+            inv=w["inventory"];req=spec["requirements"];key=spec["profile"]["id"]+":"+spec["profile"]["version"]
+            reasons=[]
+            if w["status"]!="ACTIVE":reasons.append("WORKER_"+w["status"])
+            if not w["fresh"]:reasons.append("STALE")
+            if any(req[k] and inv[k] not in req[k] for k in ("os","arch")):reasons.append("PLATFORM")
+            if not set(req["tags"]).issubset(inv["tags"]):reasons.append("TAGS")
+            if inv.get("fingerprints",{}).get(key)!=self.fingerprints.get(key):reasons.append("PROFILE")
+            for k in RESOURCES:
+                if spec["resources"][k]>inv["capacity"][k]:reasons.append("CAPACITY_"+k)
+                elif spec["resources"][k]+w["reserved"][k]>inv["capacity"][k] or spec["resources"][k]>inv["available"][k]:reasons.append("AVAILABLE_"+k)
+            if any(w["reserved"].values()):reasons.append("BUSY")
+            result.append({"worker":w["id"],"eligible_snapshot":not reasons,"reasons":reasons})
+        return {"job":j,"state":row["state"],"paused":self.metrics()["paused"],"workers":result,"note":"eligibility snapshot, not scheduling guarantee"}
 
     def list_workers(self):
         with self.connection() as c:
@@ -363,7 +413,8 @@ class Store:
         return w
 
     def _inventory(self,i):
-        if type(i) is not dict or set(i)!={"capacity","available","os","arch","tags","profiles","fingerprints"}:
+        required={"capacity","available","os","arch","tags","profiles","fingerprints"}
+        if type(i) is not dict or not required.issubset(i) or set(i)-required-{"sensors"}:
             raise ContractError("invalid inventory")
         resources(i["capacity"],capacity=True)
         resources(i["available"],capacity=True)
@@ -378,6 +429,16 @@ class Store:
         hashes=i["fingerprints"]
         if type(hashes) is not dict or set(hashes)!=set(profiles):raise ContractError("missing profile fingerprint")
         for value in hashes.values():sha(value)
+        if "sensors" in i:
+            from .domain import fields
+            sensor=fields(i["sensors"],("logical_cpu","physical_cpu","ram_bytes","available_ram_bytes","free_disk_bytes","cpu_percent","temperature_c","gpu","enforcement"))
+            for k in ("logical_cpu","physical_cpu"):
+                if sensor[k] is not None:integer(sensor[k],1,2**31-1)
+            for k in ("ram_bytes","available_ram_bytes","free_disk_bytes"):integer(sensor[k],0,2**63-1)
+            if sensor["available_ram_bytes"]>sensor["ram_bytes"]:raise ContractError("invalid available RAM")
+            if sensor["physical_cpu"] is not None and sensor["logical_cpu"] is not None and sensor["physical_cpu"]>sensor["logical_cpu"]:raise ContractError("invalid core count")
+            if sensor["cpu_percent"] is not None and (type(sensor["cpu_percent"]) not in (int,float) or not 0<=sensor["cpu_percent"]<=100):raise ContractError("invalid CPU telemetry")
+            if sensor["temperature_c"] is not None or sensor["gpu"] is not None or sensor["enforcement"]!="soft-monitoring; owned process tree termination":raise ContractError("unsupported sensor claim")
 
     def _session(self,c,w,boot,*,active=False):
         row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()

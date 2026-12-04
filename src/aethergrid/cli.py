@@ -76,10 +76,11 @@ def main():
     workers=cmd.add_parser("workers").add_subparsers(dest="action",required=True).add_parser("list");net(workers)
     jobs=cmd.add_parser("job").add_subparsers(dest="action",required=True)
     p=jobs.add_parser("submit");net(p);p.add_argument("spec");p.add_argument("--key",default=None)
-    p=jobs.add_parser("list");net(p)
-    for action in ("status","cancel","wait"):
+    p=jobs.add_parser("list");net(p);p.add_argument("--after",type=int,default=0);p.add_argument("--limit",type=int,default=100);p.add_argument("--state");p.add_argument("--search")
+    for action in ("status","cancel","wait","clone","diagnostics"):
         p=jobs.add_parser(action);net(p);p.add_argument("job_id")
         if action=="wait":p.add_argument("--timeout",type=float,default=120)
+        if action=="clone":p.add_argument("--key",required=True)
     sched=cmd.add_parser("scheduler").add_subparsers(dest="action",required=True)
     for action in ("pause","resume"):net(sched.add_parser(action))
     artifact=cmd.add_parser("artifact").add_subparsers(dest="action",required=True)
@@ -201,7 +202,12 @@ def main():
                 print_json({"digest":args.digest,"bytes":size})
             elif args.cmd=="job":
                 if args.action=="submit":print_json(c.call("/v1/jobs",validate_job(read(args.spec)),key=args.key or str(uuid.uuid4())))
-                elif args.action=="list":print_json(c.call("/v1/jobs"))
+                elif args.action=="list":
+                    from urllib.parse import urlencode
+                    params={k:getattr(args,k) for k in ("after","limit","state","search") if getattr(args,k) is not None}
+                    print_json(c.call("/v1/jobs?"+urlencode(params)))
+                elif args.action=="clone":print_json(c.call("/v1/jobs/"+args.job_id+"/clone",{},key=args.key))
+                elif args.action=="diagnostics":print_json(c.call("/v1/jobs/"+args.job_id+"/diagnostics"))
                 elif args.action=="status":print_json(c.call("/v1/jobs/"+args.job_id))
                 elif args.action=="cancel":print_json(c.call("/v1/jobs/"+args.job_id+"/cancel",{}))
                 else:

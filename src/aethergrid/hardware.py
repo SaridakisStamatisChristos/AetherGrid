@@ -23,9 +23,13 @@ def inventory(root,cpu_slots=None,memory_mib=None,scratch_mib=None):
     os_name={"Windows":"windows","Linux":"linux"}.get(platform.system())
     arch={"amd64":"x86_64","x86_64":"x86_64","aarch64":"aarch64","arm64":"aarch64","i386":"x86","i686":"x86","x86":"x86"}.get(platform.machine().lower())
     if not os_name or not arch: raise ContractError("unsupported platform")
-    return {"capacity":caps,"available":{"cpu_slots":caps["cpu_slots"],"memory_mib":max(0,min(caps["memory_mib"],mem.available//MIB-reserve)),"scratch_mib":max(0,min(caps["scratch_mib"],disk.free//MIB-512))},"os":os_name,"arch":arch,"tags":[],"profiles":list(installed_profiles()),"fingerprints":installed_profiles()}
+    return {"capacity":caps,"available":{"cpu_slots":caps["cpu_slots"],"memory_mib":max(0,min(caps["memory_mib"],mem.available//MIB-reserve)),"scratch_mib":max(0,min(caps["scratch_mib"],disk.free//MIB-512))},"os":os_name,"arch":arch,"tags":[],"profiles":list(installed_profiles()),"fingerprints":installed_profiles(),"sensors":sensors(root)}
 
 def sensors(root):
     m=psutil.virtual_memory()
     d=shutil.disk_usage(root)
-    return {"logical_cpu":psutil.cpu_count(logical=True),"physical_cpu":psutil.cpu_count(logical=False),"ram_bytes":m.total,"available_ram_bytes":m.available,"free_disk_bytes":d.free,"cpu_percent":psutil.cpu_percent(),"temperature_c":None,"gpu":None,"enforcement":"soft-monitoring; owned process tree termination"}
+    def count(logical):
+        v=psutil.cpu_count(logical=logical)
+        return v if type(v) is int and v>0 else None
+    cpu=psutil.cpu_percent()
+    return {"logical_cpu":count(True),"physical_cpu":count(False),"ram_bytes":m.total,"available_ram_bytes":m.available,"free_disk_bytes":d.free,"cpu_percent":cpu if type(cpu) in (float,int) and 0<=cpu<=100 else None,"temperature_c":None,"gpu":None,"enforcement":"soft-monitoring; owned process tree termination"}

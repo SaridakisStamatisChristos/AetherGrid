@@ -68,3 +68,14 @@ class Grid:
         report=assemble(chunks,seed,output)
         report.update({"workflow":wf["id"],"jobs":wf["jobs"],"receipts":receipts,"artifact_bytes":sum(map(len,chunks))})
         return report
+
+    def jobs(self,after=0,limit=100,state=None,search=None):
+        from urllib.parse import urlencode
+        params={k:v for k,v in {"after":after,"limit":limit,"state":state,"search":search}.items() if v is not None}
+        return self.client.call("/v1/jobs?"+urlencode(params))
+    def clone(self,job_id,key):
+        return self.client.call("/v1/jobs/"+identifier(job_id)+"/clone",{},key=name(key))["job"]
+    def diagnostics(self,job_id):
+        return self.client.call("/v1/jobs/"+identifier(job_id)+"/diagnostics")
+    def metrics(self):
+        return self.client.call("/v1/metrics")
