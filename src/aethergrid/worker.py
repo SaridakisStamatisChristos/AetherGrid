@@ -64,6 +64,16 @@ def work_loop(client,root,journal,boot,report,once,stop):
         spec=validate_job(grant["spec"])
         endpoint="/v1/attempts/"+a
         def call(action,**extra): return client.call(endpoint+"/"+action,{"generation":g,**extra})
+        def acknowledged(operation,until):
+            # Retry only mutations with idempotent semantics and only within the local lease.
+            for attempt in range(3):
+                if time.monotonic()>=until:raise TimeoutError("acknowledgment deadline")
+                try:return operation()
+                except OSError:
+                    if attempt==2:raise
+                except ApiError as exc:
+                    if exc.status!=503 or attempt==2:raise
+                time.sleep(.05)
         current=report()
         if any(spec["resources"][k]>current["available"][k] for k in spec["resources"]):
             call("fail",reason="LOCAL_ADMISSION",transient=True)
@@ -75,8 +85,8 @@ def work_loop(client,root,journal,boot,report,once,stop):
             cwd=Path(scratch)
             private_write(cwd/"spec.json",canonical(spec))
             start_sent=time.monotonic()
-            call("start")
-            deadline=min(deadline,start_sent+spec["timeout_ms"]/1000)
+            reply=acknowledged(lambda:call("start"),deadline)
+            deadline=min(deadline,start_sent+spec["timeout_ms"]/1000,start_sent+reply["lease_ms"]/1000)
             if deadline<=time.monotonic(): continue
             private_write(journal,canonical({"attempt":a,"generation":g,"boot":boot}))
             child=None; guard=None; canceled=False; completed=False
@@ -118,9 +128,11 @@ def work_loop(client,root,journal,boot,report,once,stop):
                     else:
                         with out.open("rb") as source:
                             h=hashlib.file_digest(source,"sha256").hexdigest()
-                            source.seek(0)
-                            m=client.upload(endpoint+"/uploads/"+logical,source,g,h,out.stat().st_size)
-                        call("complete",manifest=m)
+                            def upload():
+                                source.seek(0)
+                                return client.upload(endpoint+"/uploads/"+logical,source,g,h,out.stat().st_size)
+                            m=acknowledged(upload,deadline)
+                        acknowledged(lambda:call("complete",manifest=m),deadline)
                         completed=True
                 elif stopping():
                     call("fail",reason="WORKER_STOPPED",transient=True)

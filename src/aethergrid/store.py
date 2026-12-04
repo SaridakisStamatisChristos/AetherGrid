@@ -426,12 +426,15 @@ class Store:
 
     def start(self,w,a,g,*,boot=None):
         with self.tx() as c:
-            row=self._owned(c,w,a,g,("OFFERED",),boot)
+            row=self._owned(c,w,a,g,("OFFERED","STARTED"),boot)
+            if row["state"]=="STARTED":
+                return {"lease_ms":row["deadline"]-self.clock()}
             start=self.clock()
             deadline=min(row["deadline"],start+decoded(row["spec"])["timeout_ms"])
             c.execute("UPDATE attempts SET state='STARTED',start_ms=?,deadline=?,wall_deadline=? WHERE id=?",(start,deadline,self.wall()+deadline-start,a))
             c.execute("UPDATE jobs SET state='RUNNING' WHERE id=?",(row["job"],))
             self.event(c,"START",row["job"],{"attempt":a,"generation":g})
+            return {"lease_ms":deadline-self.clock()}
 
     def renew(self,w,a,g,*,boot=None):
         with self.tx() as c:
