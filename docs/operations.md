@@ -68,3 +68,9 @@ aethergrid worker reconcile WORKER_ID --confirm-terminated --ca grid-data/pki/ca
 A stale local active-attempt journal still requires operator inspection and manual removal only after confirmed termination. This is conservative manual recovery, not autonomous orphan-process recovery. A malicious credential holder is not a trusted worker; revoke compromised credentials rather than reconcile them.
 
 Coordinator serve options: --storage-quota-bytes (default 1073741824) and --max-pending-jobs (default 10000). Storage quota covers CAS file bytes including orphans; SQLite, logs and other directories are not covered. Pending queue capacity excludes terminal records. GET /v1/storage and GET /v1/storage/gc-plan are operator-only; the latter is a read-only preview retaining accepted and active staged artifacts. No destructive GC operation is enabled.
+
+## Transfer and profile compatibility changes
+
+Workers now stream binary outputs with exact size and SHA-256 and independently verify accepted downloads. A source fingerprint mismatch prevents scheduling; upgrade coordinator and workers together. Prior inventory records without fingerprints cannot receive work until a fresh valid inventory is reported. Source fingerprint is not a security attestation of remote execution.
+
+The 1 MiB per-blob limit remains. Transfers are not resumable. The protected Windows DACL for private credentials and server keys allows the installing account and SYSTEM only. Existing insecure key/config files will fail closed; use a new disposable development configuration or explicitly secure existing files under the original local account before running. Never weaken private permissions to bypass an error. On Linux private files must be mode 0600 or stricter. Local account and privileged administrators remain trusted.
