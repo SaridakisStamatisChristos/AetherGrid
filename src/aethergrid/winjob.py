@@ -84,11 +84,12 @@ class WindowsChild:
         while self.active():
             if time.monotonic()>=until: raise RuntimeError("job termination not confirmed")
             time.sleep(.02)
+        remaining=max(0,int((until-time.monotonic())*1000))
+        if _winapi.WaitForSingleObject(self.handle,remaining)!=0:
+            raise RuntimeError("child handle termination not confirmed")
 
     def finish(self):
         self.terminate_tree()
-        if _winapi.WaitForSingleObject(self.handle,3000)!=0:
-            raise RuntimeError("child handle termination not confirmed")
         _winapi.CloseHandle(self.handle)
         close(self.job)
         self.native.finish()

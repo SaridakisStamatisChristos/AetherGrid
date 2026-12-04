@@ -11,6 +11,9 @@ def record_child(path,pid,attempt,generation,boot):
             "worker_pid":os.getpid(),"worker_created":psutil.Process(os.getpid()).create_time()}
     try:record["created"]=psutil.Process(pid).create_time()
     except (psutil.NoSuchProcess,psutil.AccessDenied):pass
+    _replace(path,record)
+
+def _replace(path,record):
     tmp=path.with_name(".journal-"+uuid.uuid4().hex)
     try:
         write_private(tmp,canonical(record))
@@ -48,3 +51,19 @@ def recover(root,confirmed):
         if info["child"]=="recorded-child-alive":raise ContractError("recorded child still alive; stop owned tree first")
         (root/"active-attempt.json").unlink()
         return {"cleared":True,"operator_attested_termination":True,"attempt":info["attempt"]}
+
+def mark_terminated(path):
+    """Call only after successful owned-tree termination and native pipe drain."""
+    require_private(path)
+    record=json.loads(path.read_bytes())
+    record["termination_confirmed"]=True
+    _replace(path,record)
+
+def recover_confirmed(path):
+    """Caller holds worker lock. Only durable positive proof permits auto-clear."""
+    require_private(path)
+    record=json.loads(path.read_bytes())
+    if record.get("termination_confirmed") is not True:return False
+    if inspect(path.parent)["child"]=="recorded-child-alive":return False
+    path.unlink()
+    return True

@@ -39,3 +39,12 @@ def test_journal_never_clears_live_identity(tmp_path):
     assert inspect(tmp_path)["child"]=="unknown"
     with pytest.raises(ContractError):recover(tmp_path,False)
     assert recover(tmp_path,True)["cleared"]
+
+def test_only_positive_termination_proof_autoclears(tmp_path):
+    from aethergrid.journal import mark_terminated,recover_confirmed
+    p=tmp_path/"active-attempt.json"
+    write_private(p,canonical({"attempt":"test","generation":1,"boot":"test"}))
+    assert recover_confirmed(p) is False and p.exists()
+    # Positive proof is written by the runner after successful handle/group cleanup.
+    mark_terminated(p)
+    assert recover_confirmed(p) is True and not p.exists()

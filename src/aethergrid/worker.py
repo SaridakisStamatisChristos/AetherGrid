@@ -26,7 +26,10 @@ def _run_worker(config_path,*,once=False,stop=None):
     cfg=json.loads(config_path.read_bytes())
     root=config_path.parent
     journal=root/"active-attempt.json"
-    if journal.exists(): raise RuntimeError("unreconciled local attempt; confirm termination before manual recovery")
+    if journal.exists():
+        from .journal import recover_confirmed
+        if not recover_confirmed(journal):
+            raise RuntimeError("unreconciled local attempt; confirm termination before manual recovery")
     client=Client(cfg["host"],cfg["port"],cfg["ca"],cfg["pin"],cfg["credential"],timeout=2)
     caps=cfg["caps"]
     def report(): return inventory(root,**caps)
@@ -140,14 +143,17 @@ def work_loop(client,root,journal,boot,report,once,stop):
                         next_renew=time.monotonic()+.5
                     time.sleep(.03)
                 code=child.poll()
-                guard_reason=guard.reason
                 # Transfer cleanup ownership before closing handles. If close fails,
                 # leave the journal intact; never attempt a second close on stale handles.
                 closing=guard
                 native=child.native
                 guard=None; child=None
                 closing.close()
-                # Only clear the journal after local termination is confirmed.
+                guard_reason=closing.reason
+                # Persist proof of confirmed local termination before removing
+                # the journal; a crash between these two operations is recoverable.
+                from .journal import mark_terminated
+                mark_terminated(journal)
                 journal.unlink()
                 log=cwd/"attempt.log"
                 if time.monotonic()<deadline:
