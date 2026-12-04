@@ -38,7 +38,7 @@ def test_owned_grandchild_tree(tmp_path):
         "    sys.exit(0)\n"
         "signal.signal(signal.SIGTERM,stop)\n"
         "Path('grandchild.pid').write_text(str(p.pid))\n"
-        "p.wait()\n",encoding="utf-8")
+        "while True: time.sleep(0.1)\n",encoding="utf-8")
     child=launch([sys.executable,"-I",str(fixture)],tmp_path)
     marker=tmp_path/"grandchild.pid"
     try:
