@@ -53,10 +53,10 @@ class Auth:
         integer(ttl_ms,1000,600000)
         t=token()
         with self.store.tx() as c:
-            c.execute("DELETE FROM pair_tokens WHERE used=1 OR expires<=?",(self.store.wall(),))
+            c.execute("DELETE FROM pair_tokens WHERE used=1 OR expires<=?",(self.store.clock(),))
             if c.execute("SELECT COUNT(*) FROM pair_tokens").fetchone()[0]>=64:
                 raise Conflict("too many pending enrollments")
-            c.execute("INSERT INTO pair_tokens(hash,expires) VALUES(?,?)",(token_hash(t),self.store.wall()+ttl_ms))
+            c.execute("INSERT INTO pair_tokens(hash,expires) VALUES(?,?)",(token_hash(t),self.store.clock()+ttl_ms))
             self.store.event(c,"PAIR_CREATED","operator",{"ttl_ms":ttl_ms})
         return t
 
@@ -67,12 +67,12 @@ class Auth:
         w=uid(); credential=token()
         with self.store.tx() as c:
             row=c.execute("SELECT * FROM pair_tokens WHERE hash=?",(h,)).fetchone()
-            if not row or row["used"] or row["expires"]<=self.store.wall():
+            if not row or row["used"] or row["expires"]<=self.store.clock():
                 raise Unauthorized("invalid pairing credential")
             if c.execute("SELECT COUNT(*) FROM workers WHERE status!='REVOKED'").fetchone()[0]>=64:
                 raise Conflict("worker limit")
             c.execute("UPDATE pair_tokens SET used=1 WHERE hash=?",(h,))
-            c.execute("INSERT INTO workers VALUES(?,?,?,?,?)",(w,canonical(inventory).decode(),"ACTIVE",self.store.clock(),boot))
+            c.execute("INSERT INTO workers VALUES(?,?,?,?,?)",(w,canonical(inventory).decode(),"ACTIVE",0,"idle"))
             c.execute("INSERT INTO worker_credentials VALUES(?,?)",(token_hash(credential),w))
             self.store.event(c,"ENROLLED",w,{})
         return {"worker":w,"credential":credential}

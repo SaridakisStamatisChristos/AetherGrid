@@ -168,29 +168,39 @@ class Handler(BaseHTTPRequestHandler):
                 w=self.actor("worker")
                 if not post: raise KeyError(path)
                 body=self.body()
+                if path=="/v1/workers/me/session/open":
+                    fields(body,("boot","inventory"))
+                    return self.send_json(200,s.open_session(w,body["boot"],body["inventory"]))
+                boot=self.headers.get("X-Worker-Boot")
+                if not boot or boot=="idle":raise Forbidden("worker session required")
+                if path=="/v1/workers/me/session/close":
+                    fields(body,())
+                    s.close_session(w,boot)
+                    return self.send_json(200,{"ok":True})
                 if path=="/v1/workers/me/claim":
                     fields(body,())
-                    return self.send_json(200,s.claim(w))
+                    return self.send_json(200,s.claim(w,boot=boot))
                 if path=="/v1/workers/me/heartbeat":
                     fields(body,("inventory","boot"))
-                    s.heartbeat(w,body["boot"],body["inventory"])
+                    if body["boot"]!=boot:raise Forbidden("boot mismatch")
+                    s.heartbeat(w,boot,body["inventory"])
                     return self.send_json(200,{"ok":True})
                 match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/(start|renew|complete|fail|canceled|uploads/(?:result\.json|frames\.zip))",path)
                 if not match: raise KeyError(path)
                 a,action=match.groups()
                 if action=="complete":
                     fields(body,("generation","manifest"))
-                    result=s.complete(w,a,body["generation"],body["manifest"])
+                    result=s.complete(w,a,body["generation"],body["manifest"],boot=boot)
                 elif action=="fail":
                     fields(body,("generation","reason","transient"))
-                    result=s.fail(w,a,body["generation"],body["reason"],body["transient"])
+                    result=s.fail(w,a,body["generation"],body["reason"],body["transient"],boot=boot)
                 elif action.startswith("uploads/"):
                     import base64,binascii
                     fields(body,("generation","base64"))
                     if type(body["base64"]) is not str: raise ContractError("invalid upload")
                     try: data=base64.b64decode(body["base64"],validate=True)
                     except (ValueError,binascii.Error): raise ContractError("invalid upload")
-                    result=s.stage(w,a,body["generation"],action.split("/")[1],data)
+                    result=s.stage(w,a,body["generation"],action.split("/")[1],data,boot=boot)
                 else:
                     fields(body,("generation",))
                     result={"start":s.start,"renew":s.renew,"canceled":s.canceled}[action](w,a,body["generation"])
@@ -234,9 +244,12 @@ class Handler(BaseHTTPRequestHandler):
             elif re.fullmatch(r"/v1/jobs/[0-9a-f-]{36}/cancel",path):
                 fields(body,())
                 result={"state":s.cancel(path.split("/")[3])}
-            elif re.fullmatch(r"/v1/workers/[0-9a-f-]{36}/(drain|resume|revoke)",path):
+            elif re.fullmatch(r"/v1/workers/[0-9a-f-]{36}/(drain|resume|revoke|quarantine)",path):
                 fields(body,())
                 result={"status":s.worker_control(path.split("/")[3],path.split("/")[4])}
+            elif re.fullmatch(r"/v1/workers/[0-9a-f-]{36}/reconcile",path):
+                fields(body,("confirmed",))
+                result={"status":s.reconcile(path.split("/")[3],body["confirmed"])}
             else: raise KeyError(path)
             return self.send_json(200,result)
         except Unauthorized: status,code=401,"UNAUTHORIZED"

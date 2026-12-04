@@ -6,6 +6,8 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import uuid
+from .local_lock import LocalLock
 from .client import Client,ApiError
 from .domain import validate_job,canonical,identifier
 from .hardware import inventory
@@ -19,6 +21,10 @@ def private_write(path,data):
 
 def run_worker(config_path,*,once=False,stop=None):
     config_path=Path(config_path).resolve()
+    with LocalLock(config_path.parent/"worker.lock"):
+        return _run_worker(config_path,once=once,stop=stop)
+
+def _run_worker(config_path,*,once=False,stop=None):
     cfg=json.loads(config_path.read_bytes())
     root=config_path.parent
     journal=root/"active-attempt.json"
@@ -28,15 +34,26 @@ def run_worker(config_path,*,once=False,stop=None):
     client=Client(cfg["host"],cfg["port"],cfg["ca"],cfg["pin"],cfg["credential"],timeout=2)
     caps=cfg["caps"]
     def report(): return inventory(root,**caps)
-    def heartbeat(): return client.call("/v1/workers/me/heartbeat",{"boot":cfg["boot"],"inventory":report()})
+    boot=str(uuid.uuid4())
+    client.boot=boot
+    client.call("/v1/workers/me/session/open",{"boot":boot,"inventory":report()})
+    try:
+        return work_loop(client,root,journal,boot,report,once,stop)
+    finally:
+        if not journal.exists():
+            try:client.call("/v1/workers/me/session/close",{})
+            except (OSError,ApiError):pass
+
+def work_loop(client,root,journal,boot,report,once,stop):
+    def heartbeat(): return client.call("/v1/workers/me/heartbeat",{"boot":boot,"inventory":report()})
     def stopping(): return stop is not None and stop.is_set()
     while not stopping():
         try:
             heartbeat()
             asked=time.monotonic()
             grant=client.call("/v1/workers/me/claim",{})
-        except (OSError,ApiError):
-            if once: raise
+        except (OSError,ApiError) as exc:
+            if once or isinstance(exc,ApiError) and exc.status in (401,403,409): raise
             time.sleep(.5)
             continue
         if grant is None:
@@ -61,7 +78,7 @@ def run_worker(config_path,*,once=False,stop=None):
             call("start")
             deadline=min(deadline,start_sent+spec["timeout_ms"]/1000)
             if deadline<=time.monotonic(): continue
-            private_write(journal,canonical({"attempt":a,"generation":g,"boot":cfg["boot"]}))
+            private_write(journal,canonical({"attempt":a,"generation":g,"boot":boot}))
             child=None; guard=None; canceled=False; completed=False
             try:
                 child=launch([sys.executable,"-I","-m","aethergrid.child",str(os.getpid())],cwd)
@@ -77,19 +94,20 @@ def run_worker(config_path,*,once=False,stop=None):
                             if not guard.extend(sent+reply["lease_ms"]/1000): break
                             deadline=sent+reply["lease_ms"]/1000
                             heartbeat()
-                        except (OSError,ApiError):
-                            # Independent watchdog remains authoritative during network failure.
-                            pass
+                        except (OSError,ApiError) as exc:
+                            # Explicit fencing/revocation ends execution immediately.
+                            if isinstance(exc,ApiError) and exc.status in (401,403,409):break
                         next_renew=time.monotonic()+.5
                     time.sleep(.03)
                 code=child.poll()
+                guard_reason=guard.reason
                 guard.close()
                 guard=None; child=None
                 # Only clear the journal after local termination is confirmed.
                 journal.unlink()
                 if canceled:
                     call("canceled")
-                elif code==0 and not stopping() and time.monotonic()<deadline:
+                elif code==0 and not guard_reason and not stopping() and time.monotonic()<deadline:
                     logical=spec["outputs"][0]["name"]
                     out=cwd/logical
                     if out.is_symlink() or not out.is_file() or out.stat().st_size>spec["outputs"][0]["max_bytes"]:

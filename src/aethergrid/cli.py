@@ -68,8 +68,9 @@ def main():
     run=worker.add_parser("run")
     run.add_argument("--config",default="worker-data/worker.json")
     run.add_argument("--once",action="store_true")
-    for action in ("drain","resume","revoke"):
+    for action in ("drain","resume","revoke","quarantine","reconcile"):
         p=worker.add_parser(action);net(p);p.add_argument("worker_id")
+        if action=="reconcile":p.add_argument("--confirm-terminated",action="store_true",required=True)
     workers=cmd.add_parser("workers").add_subparsers(dest="action",required=True).add_parser("list");net(workers)
     jobs=cmd.add_parser("job").add_subparsers(dest="action",required=True)
     p=jobs.add_parser("submit");net(p);p.add_argument("spec");p.add_argument("--key",default=None)
@@ -163,7 +164,7 @@ def main():
                 if not args.ttl.endswith("m"):raise ValueError("TTL must be minutes, e.g. 10m")
                 print_json(c.call("/v1/enrollments",{"ttl_ms":int(args.ttl[:-1])*60000}))
             elif args.cmd=="workers": print_json(c.call("/v1/workers"))
-            elif args.cmd=="worker":print_json(c.call("/v1/workers/"+args.worker_id+"/"+args.action,{}))
+            elif args.cmd=="worker":print_json(c.call("/v1/workers/"+args.worker_id+"/"+args.action,{"confirmed":True} if args.action=="reconcile" else {}))
             elif args.cmd=="scheduler":print_json(c.call("/v1/scheduler/"+args.action,{}))
             elif args.cmd=="artifact":
                 data=fetch(c,args.digest)

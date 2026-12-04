@@ -216,7 +216,7 @@ class Store:
                 out=dict(row)
                 out["inventory"]=decoded(out["inventory"])
                 out["heartbeat_age_ms"]=max(0,self.clock()-out.pop("heartbeat"))
-                out["fresh"]=out["heartbeat_age_ms"]<self.freshness_ms and out["status"] in ("ACTIVE","DRAIN")
+                out["fresh"]=out["boot"]!="idle" and out["heartbeat_age_ms"]<self.freshness_ms and out["status"] in ("ACTIVE","DRAIN")
                 out["reserved"]=dict(zip(RESOURCES,c.execute("SELECT COALESCE(SUM(cpu_slots),0),COALESCE(SUM(memory_mib),0),COALESCE(SUM(scratch_mib),0) FROM reservations WHERE worker=?",(row["id"],)).fetchone()))
                 result.append(out)
             return result
@@ -234,7 +234,11 @@ class Store:
             current=row["status"]
             if current=="REVOKED":
                 raise Conflict("worker revoked")
-            if action=="drain" and current=="ACTIVE":
+            if action=="quarantine":
+                target="QUARANTINED"
+                for a in c.execute("SELECT * FROM attempts WHERE worker=? AND state IN ('OFFERED','STARTED','CANCEL_REQUESTED')",(w,)).fetchall():
+                    self._expire(c,a,"OPERATOR_QUARANTINE")
+            elif action=="drain" and current=="ACTIVE":
                 target="DRAIN"
             elif action=="resume" and current=="DRAIN":
                 if self.clock()-row["heartbeat"]>=self.freshness_ms:
@@ -294,6 +298,8 @@ class Store:
             raise ContractError("invalid inventory")
         resources(i["capacity"],capacity=True)
         resources(i["available"],capacity=True)
+        if any(i["available"][k]>i["capacity"][k] for k in RESOURCES):
+            raise ContractError("available exceeds capacity")
         if i["os"] not in ("windows","linux") or i["arch"] not in ("x86_64","aarch64","x86"):
             raise ContractError("unsupported platform")
         strings(i["tags"])
@@ -301,12 +307,58 @@ class Store:
         if type(profiles) is not list or any(type(p) is not str or p not in {"monte_carlo_pi:1","grid_search:1","render_frames:1"} for p in profiles) or len(set(profiles))!=len(profiles):
             raise ContractError("invalid approved profiles")
 
+    def _session(self,c,w,boot,*,active=False):
+        row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()
+        if not row or row["status"]=="REVOKED" or (boot is not None and row["boot"]!=boot):
+            raise Conflict("worker session unavailable")
+        if active and row["status"] not in ("ACTIVE","DRAIN"):
+            raise Conflict("worker quarantined")
+        return row
+
+    def open_session(self,w,boot,inventory):
+        """A new process can take ownership only after a clean close or explicit reconciliation."""
+        name(boot)
+        self._inventory(inventory)
+        with self.tx() as c:
+            self._reap(c)
+            row=self._session(c,w,None)
+            if row["boot"]==boot and row["status"] in ("ACTIVE","DRAIN"):
+                return {"status":row["status"]}
+            if row["boot"]!="idle":
+                raise Conflict("existing session requires operator reconciliation")
+            if row["status"] not in ("ACTIVE","DRAIN"):
+                raise Conflict("worker requires operator reconciliation")
+            c.execute("UPDATE workers SET boot=?,heartbeat=?,inventory=? WHERE id=?",(boot,self.clock(),canonical(inventory).decode(),w))
+            self.event(c,"SESSION_OPEN",w,{"boot":boot})
+            return {"status":row["status"]}
+
+    def close_session(self,w,boot):
+        with self.tx() as c:
+            self._session(c,w,boot)
+            if c.execute("SELECT 1 FROM reservations WHERE worker=? LIMIT 1",(w,)).fetchone():
+                raise Conflict("active attempt prevents clean close")
+            c.execute("UPDATE workers SET boot='idle',heartbeat=0 WHERE id=?",(w,))
+            self.event(c,"SESSION_CLOSE",w,{})
+
+    def reconcile(self,w,confirmed):
+        if confirmed is not True:
+            raise ContractError("explicit termination confirmation required")
+        with self.tx() as c:
+            self._reap(c)
+            row=self._session(c,w,None)
+            if row["status"] not in ("QUARANTINED","DRAIN"):
+                raise Conflict("quarantine or drain worker before reconciliation")
+            if c.execute("SELECT 1 FROM reservations WHERE worker=? LIMIT 1",(w,)).fetchone():
+                raise Conflict("active reservations prevent reconciliation")
+            c.execute("UPDATE workers SET status='ACTIVE',boot='idle',heartbeat=0 WHERE id=?",(w,))
+            self.event(c,"OPERATOR_RECONCILE",w,{"operator_attested_termination":True})
+            return "ACTIVE"
+
     def heartbeat(self,w,boot,inventory):
         self._inventory(inventory)
         with self.tx() as c:
-            row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()
-            if not row or row["status"]=="REVOKED" or row["boot"]!=boot:
-                raise Conflict("worker unavailable or boot not reconciled")
+            row=self._session(c,w,boot,active=True)
+            if boot=="idle":raise Conflict("idle is not a session")
             c.execute("UPDATE workers SET heartbeat=?,inventory=? WHERE id=?",(self.clock(),canonical(inventory).decode(),w))
 
     def pause(self,paused):
@@ -327,11 +379,12 @@ class Store:
             return False
         return all(reserved[k]+spec["resources"][k]<=inventory["capacity"][k] and spec["resources"][k]<=inventory["available"][k] for k in RESOURCES)
 
-    def claim(self,w):
+    def claim(self,w,*,boot=None):
         with self.tx() as c:
             self._reap(c)
             row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()
-            if not row or row["status"]!="ACTIVE" or self.clock()-row["heartbeat"]>=self.freshness_ms:
+            if boot is not None:self._session(c,w,boot,active=True)
+            if not row or row["boot"]=="idle" or row["status"]!="ACTIVE" or self.clock()-row["heartbeat"]>=self.freshness_ms:
                 return None
             if c.execute("SELECT value FROM settings WHERE key='paused'").fetchone()[0]=="1":
                 return None
@@ -354,25 +407,26 @@ class Store:
                 return {"attempt":a,"job":j["id"],"generation":g,"lease_ms":self.lease_ms,"spec":spec}
             return None
 
-    def _owned(self,c,w,a,g,states):
+    def _owned(self,c,w,a,g,states,boot=None):
+        if boot is not None:self._session(c,w,boot,active=True)
         integer(g,1,2**31-1)
         row=c.execute("SELECT attempts.*,jobs.state AS job_state,jobs.spec,jobs.generation AS current_generation FROM attempts JOIN jobs ON jobs.id=attempts.job WHERE attempts.id=?",(a,)).fetchone()
         if not row or row["worker"]!=w or row["generation"]!=g or row["current_generation"]!=g or row["state"] not in states or self.clock()>=row["deadline"]:
             raise Conflict("stale or unauthorized attempt")
         return row
 
-    def start(self,w,a,g):
+    def start(self,w,a,g,*,boot=None):
         with self.tx() as c:
-            row=self._owned(c,w,a,g,("OFFERED",))
+            row=self._owned(c,w,a,g,("OFFERED",),boot)
             start=self.clock()
             deadline=min(row["deadline"],start+decoded(row["spec"])["timeout_ms"])
             c.execute("UPDATE attempts SET state='STARTED',start_ms=?,deadline=?,wall_deadline=? WHERE id=?",(start,deadline,self.wall()+deadline-start,a))
             c.execute("UPDATE jobs SET state='RUNNING' WHERE id=?",(row["job"],))
             self.event(c,"START",row["job"],{"attempt":a,"generation":g})
 
-    def renew(self,w,a,g):
+    def renew(self,w,a,g,*,boot=None):
         with self.tx() as c:
-            row=self._owned(c,w,a,g,("OFFERED","STARTED","CANCEL_REQUESTED"))
+            row=self._owned(c,w,a,g,("OFFERED","STARTED","CANCEL_REQUESTED"),boot)
             if row["state"]=="CANCEL_REQUESTED":
                 return {"cancel":True}
             deadline=self.clock()+self.lease_ms
@@ -432,9 +486,9 @@ class Store:
             self._propagate(c)
             return new
 
-    def canceled(self,w,a,g):
+    def canceled(self,w,a,g,*,boot=None):
         with self.tx() as c:
-            row=self._owned(c,w,a,g,("CANCEL_REQUESTED",))
+            row=self._owned(c,w,a,g,("CANCEL_REQUESTED",),boot)
             c.execute("UPDATE attempts SET state='CANCELED' WHERE id=?",(a,))
             unconfirmed=c.execute("SELECT 1 FROM attempts WHERE job=? AND state='EXPIRED' LIMIT 1",(row["job"],)).fetchone()
             c.execute("UPDATE jobs SET state='CANCELED',termination_confirmed=? WHERE id=?",(int(not unconfirmed),row["job"]))
@@ -442,12 +496,12 @@ class Store:
             self.event(c,"CANCELED",row["job"],{"attempt":a})
             self._propagate(c)
 
-    def fail(self,w,a,g,reason,transient=False):
+    def fail(self,w,a,g,reason,transient=False,*,boot=None):
         name(reason)
         if type(transient) is not bool:
             raise ContractError("invalid retry flag")
         with self.tx() as c:
-            row=self._owned(c,w,a,g,("OFFERED","STARTED"))
+            row=self._owned(c,w,a,g,("OFFERED","STARTED"),boot)
             spec=decoded(row["spec"])
             state="RETRY_WAIT" if transient and spec["retry_policy"]=="pure" and g<spec["max_attempts"] else "FAILED"
             c.execute("UPDATE attempts SET state='FAILED',reason=? WHERE id=?",(reason,a))
@@ -466,17 +520,17 @@ class Store:
             except (OSError,ContractError): failures.append(row["digest"])
         return {"checked":len(refs),"failures":failures,"ready":not failures}
 
-    def stage(self,w,a,g,logical,data):
+    def stage(self,w,a,g,logical,data,*,boot=None):
         # Small bounded built-in outputs only. The CAS streaming API is a later gate.
         from .cas import put
         with self.connection() as c:
-            row=self._owned(c,w,a,g,("STARTED",))
+            row=self._owned(c,w,a,g,("STARTED",),boot)
             output=decoded(row["spec"])["outputs"][0]
             if logical!=output["name"] or not isinstance(data,bytes) or len(data)>output["max_bytes"]:
                 raise ContractError("output contract violation")
         h,size=put(self.root,data)
         with self.tx() as c:
-            self._owned(c,w,a,g,("STARTED",))
+            self._owned(c,w,a,g,("STARTED",),boot)
             old=c.execute("SELECT digest FROM staged WHERE attempt=? AND name=?",(a,logical)).fetchone()
             if old and old[0]!=h:
                 raise Conflict("different staged result")
@@ -484,13 +538,14 @@ class Store:
             c.execute("INSERT OR IGNORE INTO staged VALUES(?,?,?,?)",(a,logical,h,size))
         return {"name":logical,"digest":h,"size":size}
 
-    def complete(self,w,a,g,manifest):
+    def complete(self,w,a,g,manifest,*,boot=None):
         from .cas import verify
         integer(g,1,2**31-1)
         if type(manifest) is not dict or set(manifest)!={"name","digest","size"}:
             raise ContractError("invalid manifest")
         name(manifest["name"]); sha(manifest["digest"]); integer(manifest["size"],0,1048576)
         with self.connection() as c:
+            if boot is not None:self._session(c,w,boot)
             previous=c.execute("SELECT * FROM attempts WHERE id=?",(a,)).fetchone()
             if previous and previous["worker"]==w and previous["generation"]==g and previous["state"]=="SUCCEEDED":
                 receipt=decoded(previous["receipt"])
@@ -498,16 +553,17 @@ class Store:
                     raise Conflict("different completion")
                 verify(self.root,manifest["digest"],manifest["size"])
                 return receipt
-            self._owned(c,w,a,g,("STARTED",))
+            self._owned(c,w,a,g,("STARTED",),boot)
         verify(self.root,manifest["digest"],manifest["size"])
         with self.tx() as c:
+            if boot is not None:self._session(c,w,boot)
             previous=c.execute("SELECT * FROM attempts WHERE id=?",(a,)).fetchone()
             if previous and previous["worker"]==w and previous["generation"]==g and previous["state"]=="SUCCEEDED":
                 receipt=decoded(previous["receipt"])
                 if receipt["output"]!=manifest:
                     raise Conflict("different completion")
                 return receipt
-            row=self._owned(c,w,a,g,("STARTED",))
+            row=self._owned(c,w,a,g,("STARTED",),boot)
             staged=c.execute("SELECT name,digest,size FROM staged WHERE attempt=?",(a,)).fetchone()
             if staged is None or dict(staged)!=manifest:
                 raise Conflict("output not staged")

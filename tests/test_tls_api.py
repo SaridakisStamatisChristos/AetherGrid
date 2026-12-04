@@ -32,6 +32,8 @@ def test_tls_roles_and_replay(live):
     with pytest.raises(ApiError) as exc: client(pair).call("/v1/workers/enroll",body)
     assert exc.value.status==401
     w=client(worker["credential"])
+    w.boot="test-boot"
+    w.call("/v1/workers/me/session/open",{"boot":w.boot,"inventory":inventory()})
     with pytest.raises(ApiError) as exc: w.call("/v1/jobs")
     assert exc.value.status==403
     j=op.call("/v1/jobs",job(),key="pi")["job"]

@@ -18,6 +18,7 @@ class Client:
         self.pin=pin
         self.credential=credential
         self.timeout=timeout
+        self.boot=None
 
     def call(self,path,body=None,*,key=None):
         if not path.startswith("/v1/") and path!="/healthz":
@@ -27,6 +28,7 @@ class Client:
             conn.connect()
             check_peer(conn.sock,self.pin)
             headers={"Authorization":"Bearer "+self.credential}
+            if self.boot is not None:headers["X-Worker-Boot"]=self.boot
             if key is not None: headers["Idempotency-Key"]=key
             if body is not None: headers["Content-Type"]="application/json"
             conn.request("GET" if body is None else "POST",path,body=None if body is None else json.dumps(body,allow_nan=False),headers=headers)
