@@ -91,15 +91,23 @@ def main():
         p=jobs.add_parser(action);net(p);p.add_argument("job_id")
         if action=="wait":p.add_argument("--timeout",type=float,default=120)
         if action=="clone":p.add_argument("--key",required=True)
+    workflow=cmd.add_parser("workflow").add_subparsers(dest="action",required=True)
+    p=workflow.add_parser("submit");net(p);p.add_argument("spec");p.add_argument("--key",required=True)
+    p=workflow.add_parser("status");net(p);p.add_argument("identity")
+    p=workflow.add_parser("list");net(p);p.add_argument("--after",type=int,default=0);p.add_argument("--limit",type=int,default=100)
+    for action in ("metrics","ready"):net(cmd.add_parser(action))
+    p=cmd.add_parser("events");net(p);p.add_argument("--after",type=int,default=0);p.add_argument("--limit",type=int,default=100)
     sched=cmd.add_parser("scheduler").add_subparsers(dest="action",required=True)
     for action in ("pause","resume"):net(sched.add_parser(action))
     artifact=cmd.add_parser("artifact").add_subparsers(dest="action",required=True)
     p=artifact.add_parser("fetch");net(p);p.add_argument("digest");p.add_argument("--out",required=True)
     p=artifact.add_parser("import");net(p);p.add_argument("file")
+    p=artifact.add_parser("list");net(p);p.add_argument("--after",default="");p.add_argument("--limit",type=int,default=100)
     ex=cmd.add_parser("experiment").add_subparsers(dest="action",required=True)
     p=ex.add_parser("run");net(p);p.add_argument("spec");p.add_argument("--timeout",type=float,default=120);p.add_argument("--key",default=None);p.add_argument("--csv")
     p=ex.add_parser("status");net(p);p.add_argument("identity")
     p=ex.add_parser("list");net(p)
+    p=ex.add_parser("preview");net(p);p.add_argument("spec")
     gc=cmd.add_parser("storage").add_subparsers(dest="action",required=True)
     net(gc.add_parser("status"));net(gc.add_parser("gc-plan"))
     p=gc.add_parser("gc-collect");net(p);p.add_argument("digests",nargs="+");p.add_argument("--confirm",action="store_true",required=True)
@@ -203,7 +211,20 @@ def main():
             elif args.cmd=="workers": print_json(c.call("/v1/workers"))
             elif args.cmd=="worker":print_json(c.call("/v1/workers/"+args.worker_id+"/"+args.action,{"confirmed":True} if args.action=="reconcile" else {}))
             elif args.cmd=="scheduler":print_json(c.call("/v1/scheduler/"+args.action,{}))
+            elif args.cmd in ("workflow","metrics","ready","events"):
+                from .sdk import Grid
+                grid=Grid.__new__(Grid);grid.client=c
+                if args.cmd=="metrics":print_json(grid.metrics())
+                elif args.cmd=="ready":print_json(grid.ready())
+                elif args.cmd=="events":print_json(grid.events(args.after,args.limit))
+                elif args.action=="submit":print_json(grid.workflow(read(args.spec)["nodes"],args.key))
+                elif args.action=="status":print_json(grid.workflow_status(args.identity))
+                else:print_json(grid.workflows(args.after,args.limit))
             elif args.cmd=="artifact":
+                if args.action=="list":
+                    from .sdk import Grid
+                    grid=Grid.__new__(Grid);grid.client=c
+                    print_json(grid.artifacts(args.after,args.limit));return 0
                 if args.action=="import":
                     with open(args.file,"rb") as source:
                         h=hashlib.file_digest(source,"sha256").hexdigest();source.seek(0)
@@ -248,6 +269,7 @@ def main():
                 print_json(grid.render(read(args.spec),args.key,args.out,args.timeout))
             elif args.cmd=="experiment":
                 if args.action=="list":print_json(c.call("/v1/experiments"));return 0
+                if args.action=="preview":print_json(c.call("/v1/experiments/preview",read(args.spec)));return 0
                 if args.action=="status":print_json(c.call("/v1/experiments/"+args.identity));return 0
                 ex=c.call("/v1/experiments",read(args.spec))
                 identity=ex["manifest"]["id"]

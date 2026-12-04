@@ -82,3 +82,50 @@ class Grid:
 
     def logs(self,job_id):
         return self.client.call("/v1/jobs/"+identifier(job_id)+"/logs")
+
+    def workers(self):
+        return self.client.call("/v1/workers")
+    def worker_control(self,worker_id,action,*,confirmed=False):
+        if action not in ("drain","resume","revoke","quarantine","reconcile"):raise ContractError("unknown control")
+        return self.client.call("/v1/workers/"+identifier(worker_id)+"/"+action,{"confirmed":confirmed} if action=="reconcile" else {})
+    def pause(self,paused:bool):
+        if type(paused) is not bool:raise ContractError("pause must be boolean")
+        return self.client.call("/v1/scheduler/"+("pause" if paused else "resume"),{})
+    def ready(self):
+        return self.client.call("/v1/ready")
+    def enrollment(self,ttl_ms:int=600000):
+        return self.client.call("/v1/enrollments",{"ttl_ms":ttl_ms})
+    def profiles(self):
+        return self.client.call("/v1/profiles")
+    def experiments(self):
+        return self.client.call("/v1/experiments")
+    def preview(self,spec):
+        return self.client.call("/v1/experiments/preview",spec)
+    def workflow_status(self,wid):
+        return self.client.call("/v1/workflows/"+identifier(wid))
+    def workflows(self,after:int=0,limit:int=100):
+        return self.client.call(f"/v1/workflows?after={after}&limit={limit}")
+    def artifacts(self,after:str="",limit:int=100):
+        from urllib.parse import urlencode
+        return self.client.call("/v1/artifacts?"+urlencode({"limit":limit,**({"after":sha(after)} if after else {})}))
+    def download(self,digest,path):
+        import os,tempfile
+        dest=Path(path)
+        if dest.exists():raise FileExistsError("output exists")
+        fd,tmp=tempfile.mkstemp(prefix=".grid-download-",dir=dest.parent)
+        try:
+            with os.fdopen(fd,"wb") as file:
+                size=self.client.download(sha(digest),file)
+                file.flush();os.fsync(file.fileno())
+            os.link(tmp,dest)
+            return {"digest":digest,"bytes":size}
+        finally:os.unlink(tmp)
+    def storage(self):
+        return self.client.call("/v1/storage")
+    def gc_plan(self):
+        return self.client.call("/v1/storage/gc-plan")
+    def gc_collect(self,digests,*,confirmed:bool=False):
+        if confirmed is not True:raise ContractError("explicit GC confirmation required")
+        return self.client.call("/v1/storage/gc",{"digests":digests,"confirmed":True})
+    def events(self,after:int=0,limit:int=100):
+        return self.client.call(f"/v1/events?after={after}&limit={limit}")

@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS attempts(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON attempts(job)
  WHERE state IN ('OFFERED','STARTED','CANCEL_REQUESTED');
+CREATE TABLE IF NOT EXISTS attempt_times(attempt TEXT PRIMARY KEY REFERENCES attempts(id),offered_wall_ms INTEGER NOT NULL,started_wall_ms INTEGER,finished_wall_ms INTEGER);
 CREATE TABLE IF NOT EXISTS reservations(
  attempt TEXT PRIMARY KEY REFERENCES attempts(id), worker TEXT NOT NULL REFERENCES workers(id),
  cpu_slots INTEGER NOT NULL CHECK(cpu_slots>0),memory_mib INTEGER NOT NULL CHECK(memory_mib>0),
@@ -66,6 +67,7 @@ INSERT OR IGNORE INTO schema_migrations VALUES(1);
 INSERT OR IGNORE INTO schema_migrations VALUES(2);
 INSERT OR IGNORE INTO schema_migrations VALUES(3);
 INSERT OR IGNORE INTO schema_migrations VALUES(4);
+INSERT OR IGNORE INTO schema_migrations VALUES(5);
 INSERT OR IGNORE INTO settings VALUES('paused','0');
 """
 
@@ -115,7 +117,7 @@ class Store:
             with self.connection() as c:
                 if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").fetchone():
                     versions=[r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")]
-                    if not versions or versions!=list(range(1,versions[-1]+1)) or versions[-1]>4:raise ContractError("unsupported schema version; restore a compatible backup")
+                    if not versions or versions!=list(range(1,versions[-1]+1)) or versions[-1]>5:raise ContractError("unsupported schema version; restore a compatible backup")
                 c.execute("PRAGMA journal_mode=WAL")
                 c.executescript("BEGIN IMMEDIATE;"+SCHEMA+"COMMIT;")
             with self.tx() as c:
@@ -274,6 +276,27 @@ class Store:
                 c.execute("INSERT INTO experiments VALUES(?,?,?)",(experiment["id"],canonical(experiment).decode(),wid))
             self.event(c,"WORKFLOW",wid,{"jobs":ids})
             return {"id":wid,"jobs":ids}
+
+    def workflow_status(self,wid):
+        from .domain import identifier
+        identifier(wid)
+        with self.connection() as c:
+            c.execute("BEGIN")
+            row=c.execute("SELECT * FROM workflows WHERE id=?",(wid,)).fetchone()
+            if row is None:raise KeyError(wid)
+            jobs=decoded(row["plan"])
+            return {"id":wid,"plan_hash":row["hash"],"jobs":{label:{"id":j,**dict(c.execute("SELECT state,reason,generation FROM jobs WHERE id=?",(j,)).fetchone()),"dependencies":[r[0] for r in c.execute("SELECT dep FROM dependencies WHERE job=? ORDER BY dep",(j,))]} for label,j in jobs.items()}}
+
+    def list_workflows(self,after=0,limit=100):
+        integer(after,0,2**63-1);integer(limit,1,200)
+        with self.connection() as c:
+            return [dict(row) for row in c.execute("SELECT rowid AS seq,id,hash AS plan_hash FROM workflows WHERE rowid>? ORDER BY rowid LIMIT ?",(after,limit))]
+
+    def list_artifacts(self,after="",limit=100):
+        if after:sha(after)
+        integer(limit,1,200)
+        with self.connection() as c:
+            return [dict(row) for row in c.execute("SELECT b.digest,b.size,(SELECT COUNT(*) FROM refs WHERE digest=b.digest) AS output_refs,(SELECT COUNT(*) FROM resolved_inputs WHERE digest=b.digest) AS input_refs,EXISTS(SELECT 1 FROM imported_blobs WHERE digest=b.digest) AS imported FROM blobs b WHERE b.digest>? AND (EXISTS(SELECT 1 FROM refs WHERE digest=b.digest) OR EXISTS(SELECT 1 FROM imported_blobs WHERE digest=b.digest)) ORDER BY b.digest LIMIT ?",(after,limit))]
 
     def preview_experiment(self,spec):
         from .experiments import plan_pi
@@ -464,7 +487,7 @@ class Store:
             out=dict(row)
             out["spec"]=decoded(out["spec"])
             out["receipt"]=decoded(out["receipt"]) if out["receipt"] else None
-            out["attempts"]=[dict(a) for a in c.execute("SELECT * FROM attempts WHERE job=? ORDER BY generation",(j,))]
+            out["attempts"]=[dict(a) for a in c.execute("SELECT attempts.*,attempt_times.offered_wall_ms,attempt_times.started_wall_ms,attempt_times.finished_wall_ms FROM attempts LEFT JOIN attempt_times ON attempts.id=attempt_times.attempt WHERE job=? ORDER BY generation",(j,))]
             return out
 
     def register(self,inventory,boot):
@@ -626,6 +649,7 @@ class Store:
                 c.execute("UPDATE jobs SET state='LEASED',generation=?,reason=NULL WHERE id=?",(g,j["id"]))
                 c.execute("DELETE FROM retry_deadlines WHERE job=?",(j["id"],))
                 c.execute("INSERT INTO attempts(id,job,worker,generation,state,deadline,wall_deadline) VALUES(?,?,?,?,?,?,?)",(a,j["id"],w,g,"OFFERED",deadline,self.wall()+self.lease_ms))
+                c.execute("INSERT INTO attempt_times(attempt,offered_wall_ms) VALUES(?,?)",(a,self.wall()))
                 c.execute("INSERT INTO reservations VALUES(?,?,?,?,?)",(a,w,*(spec["resources"][k] for k in RESOURCES)))
                 self.event(c,"LEASE",j["id"],{"attempt":a,"generation":g,"worker":w})
                 return {"attempt":a,"job":j["id"],"generation":g,"lease_ms":self.lease_ms,"spec":spec,"profile_fingerprint":self.fingerprints[spec["profile"]["id"]+":"+spec["profile"]["version"]],"resolved_inputs":self._inputs(c,j["id"])}
@@ -680,6 +704,7 @@ class Store:
             start=self.clock()
             deadline=min(row["deadline"],start+decoded(row["spec"])["timeout_ms"])
             c.execute("UPDATE attempts SET state='STARTED',start_ms=?,deadline=?,wall_deadline=? WHERE id=?",(start,deadline,self.wall()+deadline-start,a))
+            c.execute("UPDATE attempt_times SET started_wall_ms=? WHERE attempt=?",(self.wall(),a))
             c.execute("UPDATE jobs SET state='RUNNING' WHERE id=?",(row["job"],))
             self.event(c,"START",row["job"],{"attempt":a,"generation":g})
             return {"lease_ms":deadline-self.clock()}
@@ -698,6 +723,7 @@ class Store:
             return {"cancel":False,"lease_ms":deadline-self.clock()}
 
     def _release(self,c,a):
+        c.execute("UPDATE attempt_times SET finished_wall_ms=? WHERE attempt=?",(self.wall(),a))
         c.execute("DELETE FROM reservations WHERE attempt=?",(a,))
 
     def _retry_deadline(self,c,j,g):
@@ -931,6 +957,12 @@ class Store:
                      "worker":w,"profile":spec["profile"],"profile_fingerprint":self.fingerprints[profile_key],
                      "inputs":self._inputs(c,row["job"]),"parameters_hash":digest(spec["parameters"]),
                      "accepted_wall_ms":self.wall(),"exit_status":0}
+            times=c.execute("SELECT offered_wall_ms,started_wall_ms FROM attempt_times WHERE attempt=?",(a,)).fetchone()
+            receipt["offered_wall_ms"]=times["offered_wall_ms"] if times else None
+            receipt["started_wall_ms"]=times["started_wall_ms"] if times else None
+            receipt["retry_history"]=[dict(t) for t in c.execute("SELECT generation,state,reason FROM attempts WHERE job=? AND generation<? ORDER BY generation",(row["job"],g))]
+            worker_inventory=decoded(c.execute("SELECT inventory FROM workers WHERE id=?",(w,)).fetchone()[0])
+            receipt["runtime"]={"os":worker_inventory["os"],"arch":worker_inventory["arch"]}
             raw=canonical(receipt).decode()
             c.execute("INSERT INTO refs VALUES(?,?,?,?)",(row["job"],manifest["name"],manifest["digest"],manifest["size"]))
             c.execute("UPDATE attempts SET state='SUCCEEDED',receipt=? WHERE id=?",(raw,a))

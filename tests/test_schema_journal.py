@@ -9,7 +9,7 @@ from test_store import inventory
 
 def test_unknown_future_schema_rejected(tmp_path):
     s=Store(tmp_path)
-    with s.tx() as c:c.execute("INSERT INTO schema_migrations VALUES(5)")
+    with s.tx() as c:c.execute("INSERT INTO schema_migrations VALUES(6)")
     s.close()
     with pytest.raises(ContractError):Store(tmp_path)
 
