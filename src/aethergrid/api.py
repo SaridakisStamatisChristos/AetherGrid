@@ -175,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
                     fields(body,("inventory","boot"))
                     s.heartbeat(w,body["boot"],body["inventory"])
                     return self.send_json(200,{"ok":True})
-                match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/(start|renew|complete|fail|canceled|uploads/result\.json)",path)
+                match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/(start|renew|complete|fail|canceled|uploads/(?:result\.json|frames\.zip))",path)
                 if not match: raise KeyError(path)
                 a,action=match.groups()
                 if action=="complete":
