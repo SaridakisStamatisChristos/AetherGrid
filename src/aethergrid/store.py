@@ -204,7 +204,9 @@ class Store:
         if i["os"] not in ("windows","linux") or i["arch"] not in ("x86_64","aarch64","x86"):
             raise ContractError("unsupported platform")
         strings(i["tags"])
-        strings(i["profiles"],{"monte_carlo_pi:1","grid_search:1"})
+        profiles=i["profiles"]
+        if type(profiles) is not list or any(type(p) is not str or p not in {"monte_carlo_pi:1","grid_search:1"} for p in profiles) or len(set(profiles))!=len(profiles):
+            raise ContractError("invalid approved profiles")
 
     def heartbeat(self,w,boot,inventory):
         self._inventory(inventory)
@@ -270,7 +272,9 @@ class Store:
     def start(self,w,a,g):
         with self.tx() as c:
             row=self._owned(c,w,a,g,("OFFERED",))
-            c.execute("UPDATE attempts SET state='STARTED',start_ms=? WHERE id=?",(self.clock(),a))
+            start=self.clock()
+            deadline=min(row["deadline"],start+decoded(row["spec"])["timeout_ms"])
+            c.execute("UPDATE attempts SET state='STARTED',start_ms=?,deadline=?,wall_deadline=? WHERE id=?",(start,deadline,self.wall()+deadline-start,a))
             c.execute("UPDATE jobs SET state='RUNNING' WHERE id=?",(row["job"],))
             self.event(c,"START",row["job"],{"attempt":a,"generation":g})
 
@@ -330,7 +334,8 @@ class Store:
                 c.execute("UPDATE attempts SET state='CANCEL_REQUESTED' WHERE job=? AND state IN ('OFFERED','STARTED')",(j,))
             else:
                 new="CANCELED"
-            c.execute("UPDATE jobs SET state=?,termination_confirmed=? WHERE id=?",(new,1 if new=="CANCELED" else None,j))
+            unconfirmed=c.execute("SELECT 1 FROM attempts WHERE job=? AND state='EXPIRED' LIMIT 1",(j,)).fetchone()
+            c.execute("UPDATE jobs SET state=?,termination_confirmed=? WHERE id=?",(new,int(not unconfirmed) if new=="CANCELED" else None,j))
             self.event(c,"CANCEL",j,{"state":new})
             self._propagate(c)
             return new
@@ -339,7 +344,8 @@ class Store:
         with self.tx() as c:
             row=self._owned(c,w,a,g,("CANCEL_REQUESTED",))
             c.execute("UPDATE attempts SET state='CANCELED' WHERE id=?",(a,))
-            c.execute("UPDATE jobs SET state='CANCELED',termination_confirmed=1 WHERE id=?",(row["job"],))
+            unconfirmed=c.execute("SELECT 1 FROM attempts WHERE job=? AND state='EXPIRED' LIMIT 1",(row["job"],)).fetchone()
+            c.execute("UPDATE jobs SET state='CANCELED',termination_confirmed=? WHERE id=?",(int(not unconfirmed),row["job"]))
             self._release(c,a)
             self.event(c,"CANCELED",row["job"],{"attempt":a})
             self._propagate(c)

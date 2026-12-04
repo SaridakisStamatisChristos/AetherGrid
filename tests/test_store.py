@@ -115,3 +115,24 @@ def test_cancel_complete_race(setup):
         results=[one.result(),two.result()]
     assert results.count("conflict")==1
     assert s.get(j)["state"] in ("SUCCEEDED","CANCEL_REQUESTED")
+
+def test_timeout_at_start(setup):
+    s,w,c=setup
+    j=s.submit(job(timeout_ms=100),"short")
+    a=s.claim(w)
+    s.start(w,a["attempt"],1)
+    c.t+=100
+    with pytest.raises(Conflict):
+        s.stage(w,a["attempt"],1,"result.json",b"{}")
+    s.reap()
+    assert s.get(j)["state"]=="RETRY_WAIT"
+
+def test_cancel_after_expired_attempt_is_not_confirmed(setup):
+    s,w,c=setup
+    j=s.submit(job(),"retry")
+    a=s.claim(w)
+    s.start(w,a["attempt"],1)
+    c.t+=1000
+    s.reap()
+    s.cancel(j)
+    assert s.get(j)["termination_confirmed"]==0
