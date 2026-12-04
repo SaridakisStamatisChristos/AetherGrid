@@ -778,6 +778,32 @@ class Store:
                 protected={row[0] for row in c.execute("SELECT digest FROM refs UNION SELECT digest FROM imported_blobs UNION SELECT digest FROM resolved_inputs UNION SELECT staged.digest FROM staged JOIN attempts ON attempts.id=staged.attempt WHERE attempts.state IN ('OFFERED','STARTED','CANCEL_REQUESTED')")}
             return candidates(self.root,protected,self.wall()/1000-grace_seconds)
 
+    def gc_collect(self,digests,confirmed,grace_seconds=86400):
+        """Explicit bounded deletion of old, unreferenced CAS files only."""
+        from .cas import path,unsafe
+        if confirmed is not True:raise ContractError("explicit GC confirmation required")
+        integer(grace_seconds,3600,30*86400)
+        if type(digests) is not list or not 1<=len(digests)<=200 or len(set(digests))!=len(digests):raise ContractError("invalid GC selection")
+        for h in digests:sha(h)
+        deleted=[];retained=[];cutoff=self.wall()/1000-grace_seconds
+        with self.blob_lock:
+            for h in digests:
+                p=path(self.root,h)
+                from .cas import safe_parent
+                try:safe_parent(p)
+                except ContractError:retained.append(h);continue
+                if unsafe(p) or not p.is_file() or p.stat().st_mtime>cutoff:retained.append(h);continue
+                with self.tx() as c:
+                    keep=c.execute("SELECT digest FROM refs WHERE digest=? UNION SELECT digest FROM imported_blobs WHERE digest=? UNION SELECT digest FROM resolved_inputs WHERE digest=? UNION SELECT staged.digest FROM staged JOIN attempts ON attempts.id=staged.attempt WHERE staged.digest=? AND attempts.state IN ('OFFERED','STARTED','CANCEL_REQUESTED')",(h,h,h,h)).fetchone()
+                    if keep:retained.append(h);continue
+                    # Metadata first. A crash before unlink leaves an orphan, never a dangling reference.
+                    c.execute("DELETE FROM staged WHERE digest=?",(h,))
+                    c.execute("DELETE FROM blobs WHERE digest=?",(h,))
+                    self.event(c,"GC_APPROVED",h,{})
+                p.unlink()
+                deleted.append(h)
+        return {"deleted":deleted,"retained":retained}
+
     def storage_status(self):
         from .cas import usage
         with self.blob_lock:

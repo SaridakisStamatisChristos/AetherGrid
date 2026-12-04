@@ -31,6 +31,30 @@ def referenced(db):
         return list(c.execute(query+" ORDER BY digest"))
 
 def backup(store,destination):
+    with store.blob_lock:
+        return _backup(store,destination)
+
+def sync_tree(root):
+    # Flush copied data before atomically publishing the directory.
+    for p in root.rglob("*"):
+        if p.is_file():
+            with p.open("r+b") as file:file.flush();os.fsync(file.fileno())
+    if os.name!="nt":
+        for p in sorted([root,*[x for x in root.rglob("*") if x.is_dir()]],key=lambda x:len(x.parts),reverse=True):
+            fd=os.open(p,os.O_RDONLY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+
+def publish(stage,dst):
+    sync_tree(stage)
+    if dst.exists():raise FileExistsError("destination appeared")
+    stage.rename(dst)
+    if os.name!="nt":
+        fd=os.open(dst.parent,os.O_RDONLY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+
+def _backup(store,destination):
     dst=Path(destination).resolve()
     if dst.exists():raise FileExistsError("backup destination exists")
     dst.parent.mkdir(parents=True,exist_ok=True)
@@ -51,8 +75,7 @@ def backup(store,destination):
         manifest={"schema":1,"database_sha256":filehash(db),"blobs":[{"digest":h,"size":size} for h,size in referenced(db)]}
         (stage/"manifest.json").write_text(json.dumps(manifest,sort_keys=True),encoding="utf-8")
         verify_backup(stage)
-        if dst.exists():raise FileExistsError("backup destination appeared")
-        stage.rename(dst)
+        publish(stage,dst)
         return manifest
     finally:
         if stage.exists():shutil.rmtree(stage)
@@ -97,8 +120,7 @@ def restore(source,destination,host="127.0.0.1"):
             if not store.scrub()["ready"]:raise ContractError("restored store integrity failure")
         finally:store.close()
         pin=create_pki(stage/"pki",host)
-        if dst.exists():raise FileExistsError("restore destination appeared")
-        stage.rename(dst)
+        publish(stage,dst)
         return {"operator_credential":credential,"fingerprint":pin,"ca":str(dst/"pki"/"ca.pem")}
     finally:
         if stage.exists():shutil.rmtree(stage)

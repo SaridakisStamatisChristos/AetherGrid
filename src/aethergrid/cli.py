@@ -90,6 +90,9 @@ def main():
     p=ex.add_parser("run");net(p);p.add_argument("spec");p.add_argument("--timeout",type=float,default=120);p.add_argument("--key",default=None);p.add_argument("--csv")
     p=ex.add_parser("status");net(p);p.add_argument("identity")
     p=ex.add_parser("list");net(p)
+    gc=cmd.add_parser("storage").add_subparsers(dest="action",required=True)
+    net(gc.add_parser("status"));net(gc.add_parser("gc-plan"))
+    p=gc.add_parser("gc-collect");net(p);p.add_argument("digests",nargs="+");p.add_argument("--confirm",action="store_true",required=True)
     render=cmd.add_parser("render").add_subparsers(dest="action",required=True)
     p=render.add_parser("run");net(p);p.add_argument("spec");p.add_argument("--key",required=True);p.add_argument("--out",required=True);p.add_argument("--timeout",type=float,default=180)
     bk=cmd.add_parser("backup").add_subparsers(dest="action",required=True)
@@ -218,6 +221,10 @@ def main():
                             print_json(result);return 0 if result["state"]=="SUCCEEDED" else 3
                         time.sleep(.2)
                     raise TimeoutError("wait timed out")
+            elif args.cmd=="storage":
+                if args.action=="status":print_json(c.call("/v1/storage"))
+                elif args.action=="gc-plan":print_json(c.call("/v1/storage/gc-plan"))
+                else:print_json(c.call("/v1/storage/gc",{"digests":args.digests,"confirmed":args.confirm}))
             elif args.cmd=="render":
                 from .sdk import Grid
                 grid=Grid.__new__(Grid);grid.client=c

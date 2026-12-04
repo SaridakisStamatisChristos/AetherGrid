@@ -331,6 +331,9 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/v1/enrollments":
                 fields(body,("ttl_ms",))
                 result={"token":auth.pairing(body["ttl_ms"])}
+            elif path=="/v1/storage/gc":
+                fields(body,("digests","confirmed"))
+                result=s.gc_collect(body["digests"],body["confirmed"])
             elif path=="/v1/jobs":
                 result={"job":s.submit(body,self.headers.get("Idempotency-Key",""))}
             elif path=="/v1/experiments":
