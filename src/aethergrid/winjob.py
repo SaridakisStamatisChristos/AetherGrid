@@ -74,5 +74,7 @@ class WindowsChild:
 
     def finish(self):
         self.terminate_tree()
+        if _winapi.WaitForSingleObject(self.handle,3000)!=0:
+            raise RuntimeError("child handle termination not confirmed")
         _winapi.CloseHandle(self.handle)
         close(self.job)

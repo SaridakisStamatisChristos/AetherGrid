@@ -10,7 +10,7 @@ class ApiError(RuntimeError):
         self.status=status
 
 class Client:
-    def __init__(self,host,port,ca,pin,credential,timeout=2):
+    def __init__(self,host,port,ca,pin,credential,timeout=5):
         ipaddress.IPv4Address(host)
         self.host=host
         self.port=port

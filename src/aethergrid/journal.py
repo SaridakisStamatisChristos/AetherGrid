@@ -7,7 +7,8 @@ from .private_files import write_private,require_private
 from .local_lock import LocalLock
 
 def record_child(path,pid,attempt,generation,boot):
-    record={"attempt":attempt,"generation":generation,"boot":boot,"pid":pid,"created":None}
+    record={"attempt":attempt,"generation":generation,"boot":boot,"pid":pid,"created":None,
+            "worker_pid":os.getpid(),"worker_created":psutil.Process(os.getpid()).create_time()}
     try:record["created"]=psutil.Process(pid).create_time()
     except (psutil.NoSuchProcess,psutil.AccessDenied):pass
     tmp=path.with_name(".journal-"+uuid.uuid4().hex)

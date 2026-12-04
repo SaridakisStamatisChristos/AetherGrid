@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/release-qualification.yml'
       - 'scripts/release_verify.py'
+      - 'tests/test_worker_loss.py'
 permissions:
   contents: read
 jobs:

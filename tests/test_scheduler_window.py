@@ -1,9 +1,10 @@
 from aethergrid.domain import job
 from aethergrid.store import Store
-from test_store import inventory
+from test_store import inventory,Clock
 
 def test_incompatible_prefix_cannot_hide_eligible_work(tmp_path):
-    s=Store(tmp_path)
+    clock=Clock()
+    s=Store(tmp_path,clock=clock,wall=clock)
     try:
         w=s.register(inventory(),"boot")
         for i in range(520):
