@@ -250,6 +250,7 @@ class Store:
     def get_experiment(self,identity):
         sha(identity)
         with self.connection() as c:
+            c.execute("BEGIN")
             row=c.execute("SELECT experiments.manifest,workflows.id,workflows.plan FROM experiments JOIN workflows ON experiments.workflow=workflows.id WHERE experiments.id=?",(identity,)).fetchone()
             if row is None:raise KeyError(identity)
             manifest=decoded(row["manifest"]);jobs=decoded(row["plan"])
@@ -263,7 +264,7 @@ class Store:
         integer(limit,1,200)
         with self.connection() as c:
             ids=[row[0] for row in c.execute("SELECT id FROM experiments ORDER BY rowid DESC LIMIT ?",(limit,))]
-        return [self.get_experiment(i) for i in ids]
+        return [{"id":x["manifest"]["id"],"spec":x["manifest"]["spec"],"workflow":x["workflow"],"state":x["state"],"shard_count":len(x["manifest"]["shards"])} for x in (self.get_experiment(i) for i in ids)]
 
     def list_jobs(self,after=0,limit=100):
         integer(after,0,2**63-1)

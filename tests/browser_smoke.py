@@ -59,15 +59,21 @@ def main():
                 deadline=time.monotonic()+30
                 while time.monotonic()<deadline:
                     rows=op.call("/v1/jobs")
-                    if len(rows)==4 and all(x["state"]=="SUCCEEDED" for x in rows):break
+                    if len(rows)==5 and all(x["state"]=="SUCCEEDED" for x in rows):break
                     time.sleep(.2)
-                assert len(rows)==4 and all(x["state"]=="SUCCEEDED" for x in rows)
-                page.get_by_role("button",name=rows[0]["name"],exact=True).click()
+                assert len(rows)==5 and all(x["state"]=="SUCCEEDED" for x in rows)
+                page.get_by_role("button",name="pi_reduce",exact=True).click()
                 page.get_by_role("button",name="Download verified output").wait_for()
                 page.screenshot(path=str(out/"04-job-detail.png"),full_page=True)
                 with page.expect_download() as downloaded:
                     page.get_by_role("button",name="Download verified output").click()
                 assert downloaded.value.suggested_filename.endswith(".blob")
+                page.get_by_role("button",name="Experiments",exact=True).click()
+                page.get_by_role("heading",name="Durable experiments").wait_for()
+                page.get_by_role("button",name="Inspect",exact=True).click()
+                page.locator("#experiment-detail pre").wait_for()
+                assert '"count": 100000' in page.locator("#experiment-detail pre").inner_text()
+                page.screenshot(path=str(out/"06-experiment-result.png"),full_page=True)
                 page.set_viewport_size({"width":390,"height":844})
                 page.get_by_role("button",name="Overview",exact=True).click()
                 page.get_by_role("heading",name="Grid overview").wait_for()
