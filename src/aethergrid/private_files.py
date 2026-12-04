@@ -9,6 +9,9 @@ import stat
 
 def private(path,directory=False):
     p=Path(path)
+    st=p.lstat()
+    if stat.S_ISLNK(st.st_mode) or bool(getattr(st,"st_file_attributes",0)&0x400):
+        raise PermissionError("unsafe private path")
     if os.name!="nt":
         p.chmod(0o700 if directory else 0o600)
         return
@@ -17,6 +20,9 @@ def private(path,directory=False):
 
 def require_private(path):
     p=Path(path)
+    st=p.lstat()
+    if not stat.S_ISREG(st.st_mode) or bool(getattr(st,"st_file_attributes",0)&0x400):
+        raise PermissionError("unsafe private file")
     if os.name!="nt":
         if p.stat().st_mode & 0o077:raise PermissionError("private permissions required")
         return

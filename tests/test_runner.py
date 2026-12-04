@@ -24,3 +24,38 @@ def test_watchdog_real_process(tmp_path):
         assert child.poll() is not None
         assert guard.reason=="LEASE_TIMEOUT"
     finally: guard.close()
+
+def test_owned_grandchild_tree(tmp_path):
+    import psutil
+    # Fixed local test fixture; no submitted executable or command.
+    fixture=tmp_path/"tree.py"
+    fixture.write_text(
+        "import os, signal, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "p=subprocess.Popen([sys.executable,'-I','-c','import time; time.sleep(60)'])\n"
+        "def stop(*args):\n"
+        "    p.wait(timeout=3)\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM,stop)\n"
+        "Path('grandchild.pid').write_text(str(p.pid))\n"
+        "p.wait()\n",encoding="utf-8")
+    child=launch([sys.executable,"-I",str(fixture)],tmp_path)
+    marker=tmp_path/"grandchild.pid"
+    try:
+        until=time.monotonic()+10
+        while time.monotonic()<until and not marker.exists():time.sleep(.03)
+        assert marker.exists()
+        pid=int(marker.read_text())
+        observed=psutil.Process(pid)
+        identity=observed.create_time()
+        assert observed.is_running()
+        child.terminate_tree()
+        until=time.monotonic()+5
+        while time.monotonic()<until:
+            try:alive=observed.is_running() and observed.create_time()==identity and observed.status()!=psutil.STATUS_ZOMBIE
+            except psutil.NoSuchProcess:alive=False
+            if not alive:break
+            time.sleep(.03)
+        assert not alive
+        assert child.poll() is not None
+    finally:child.finish()
