@@ -56,6 +56,8 @@ def main():
     serve.add_argument("--host",default="127.0.0.1")
     serve.add_argument("--port",type=int,default=8745)
     serve.add_argument("--listen-lan",action="store_true")
+    serve.add_argument("--storage-quota-bytes",type=int,default=2**30)
+    serve.add_argument("--max-pending-jobs",type=int,default=10000)
     enroll=cmd.add_parser("enroll").add_subparsers(dest="action",required=True).add_parser("create")
     net(enroll);enroll.add_argument("--ttl",default="10m")
     worker=cmd.add_parser("worker").add_subparsers(dest="action",required=True)
@@ -122,7 +124,7 @@ def main():
                 finally:store.close()
             else:
                 if not (root/"state.sqlite3").is_file():raise ValueError("initialize coordinator first")
-                store=Store(root)
+                store=Store(root,storage_quota_bytes=args.storage_quota_bytes,max_pending_jobs=args.max_pending_jobs)
                 try:
                     server=ApiServer((args.host,args.port),store,root/"pki",listen_lan=args.listen_lan)
                     stop=threading.Event()

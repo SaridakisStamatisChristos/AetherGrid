@@ -29,6 +29,10 @@ def test_live_session_fences_clone_and_reconciles(live):
     path="/v1/attempts/"+a["attempt"]
     with pytest.raises(ApiError):clone.call(path+"/start",{"generation":1})
     first.call(path+"/start",{"generation":1})
+    for action,payload in [("renew",{}),("fail",{"reason":"CLONE","transient":False}),("uploads/result.json",{"base64":"e30="}),("complete",{"manifest":{"name":"result.json","digest":"0"*64,"size":2}})]:
+        with pytest.raises(ApiError) as ex:clone.call(path+"/"+action,{"generation":1,**payload})
+        assert ex.value.status==409
+    assert op.call("/v1/jobs/"+j)["state"]=="RUNNING"
     with pytest.raises(ApiError):first.call("/v1/workers/me/session/close",{})
     op.call("/v1/workers/"+en["worker"]+"/quarantine",{})
     with pytest.raises(ApiError):first.call(path+"/renew",{"generation":1})

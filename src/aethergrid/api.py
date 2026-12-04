@@ -203,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
                     result=s.stage(w,a,body["generation"],action.split("/")[1],data,boot=boot)
                 else:
                     fields(body,("generation",))
-                    result={"start":s.start,"renew":s.renew,"canceled":s.canceled}[action](w,a,body["generation"])
+                    result={"start":s.start,"renew":s.renew,"canceled":s.canceled}[action](w,a,body["generation"],boot=boot)
                 return self.send_json(200,result if result is not None else {"ok":True})
             self.actor("operator")
             if not post:
