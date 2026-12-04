@@ -101,8 +101,11 @@ def work_loop(client,root,journal,boot,report,once,stop):
                     time.sleep(.03)
                 code=child.poll()
                 guard_reason=guard.reason
-                guard.close()
+                # Transfer cleanup ownership before closing handles. If close fails,
+                # leave the journal intact; never attempt a second close on stale handles.
+                closing=guard
                 guard=None; child=None
+                closing.close()
                 # Only clear the journal after local termination is confirmed.
                 journal.unlink()
                 if canceled:
