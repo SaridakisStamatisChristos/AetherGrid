@@ -6650,7 +6650,8 @@
                                     "render_frames",
                                     "file_transform",
                                     "pi_reduce",
-                                    "adapter_fixture"
+                                    "adapter_fixture",
+                                    "render_assemble"
                                   ]
                                 },
                                 "version": {
@@ -6731,7 +6732,7 @@
                             },
                             "inputs": {
                               "type": "array",
-                              "maxItems": 64,
+                              "maxItems": 120,
                               "items": {
                                 "oneOf": [
                                   {
@@ -6884,7 +6885,7 @@
                             "type": "string",
                             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
                           },
-                          "maxItems": 64
+                          "maxItems": 256
                         }
                       },
                       "required": [
@@ -8922,7 +8923,8 @@
                   "render_frames",
                   "file_transform",
                   "pi_reduce",
-                  "adapter_fixture"
+                  "adapter_fixture",
+                  "render_assemble"
                 ]
               },
               "version": {
@@ -9003,7 +9005,7 @@
           },
           "inputs": {
             "type": "array",
-            "maxItems": 64,
+            "maxItems": 120,
             "items": {
               "oneOf": [
                 {

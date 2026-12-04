@@ -1,5 +1,7 @@
 """Deterministic 720p CPU scene, fixed 120-frame / 12fps contract."""
 import hashlib
+import os
+import sys
 import io
 import json
 from pathlib import Path
@@ -127,11 +129,46 @@ def verified_frames(chunks,seed):
     if set(frames)!=set(range(FRAMES)):raise ContractError("missing frames")
     return frames
 
+def tool_paths():
+    # The worker runner supplies locally resolved absolute paths in its clean
+    # environment. No job input can specify an executable or a filter.
+    ffmpeg=os.environ.get("AETHERGRID_LOCAL_FFMPEG") or shutil.which("ffmpeg")
+    ffprobe=os.environ.get("AETHERGRID_LOCAL_FFPROBE") or shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:raise RuntimeError("install FFmpeg and ffprobe locally")
+    return ffmpeg,ffprobe
+
+def tool_options():
+    if sys.platform!="linux":return {}
+    # The fixed assembly child is single-threaded. Kill tool children if it dies.
+    import ctypes
+    libc=ctypes.CDLL(None,use_errno=True)
+    parent=os.getpid()
+    def parent_death():
+        if libc.prctl(1,9,0,0,0)!=0 or os.getppid()!=parent:os._exit(3)
+    return {"preexec_fn":parent_death}
+
+def verify_video(video,seed):
+    ffmpeg,ffprobe=tool_paths()
+    probe=json.loads(subprocess.check_output([ffprobe,"-v","error","-count_frames","-select_streams","v:0","-show_streams","-show_format","-of","json",str(video)],timeout=120,**tool_options()))
+    stream=probe["streams"][0]
+    if (stream["codec_name"],stream["width"],stream["height"],int(stream["nb_read_frames"]))!=("h264",WIDTH,HEIGHT,FRAMES) or abs(float(probe["format"]["duration"])-FRAMES/FPS)>1/FPS:
+        raise ContractError("video contract failed")
+    # Independent decoded order oracle: read low-resolution strip of index markers.
+    raw=subprocess.check_output([ffmpeg,"-nostdin","-v","error","-i",str(video),"-vf","crop=134:16:1080:680","-f","rawvideo","-pix_fmt","rgb24","pipe:1"],timeout=120,**tool_options())
+    stride=134*16*3
+    if len(raw)!=FRAMES*stride:raise ContractError("decoded frame count mismatch")
+    for i in range(FRAMES):
+        value=0
+        for bit in range(7):
+            pos=i*stride+(8*134+bit*19+8)*3
+            if sum(raw[pos:pos+3])>400:value|=1<<bit
+        if value!=i:raise ContractError("decoded frame order mismatch")
+    return {"scene":SCENE,"seed":seed,"frames":FRAMES,"fps":FPS,"width":WIDTH,"height":HEIGHT,"codec":"h264","duration":float(probe["format"]["duration"]),"digest":hashlib.sha256(Path(video).read_bytes()).hexdigest()}
+
 def assemble(chunks,seed,output):
     output=Path(output).resolve()
     if output.exists():raise FileExistsError("output exists")
-    ffmpeg=shutil.which("ffmpeg");ffprobe=shutil.which("ffprobe")
-    if not ffmpeg or not ffprobe:raise RuntimeError("install FFmpeg and ffprobe locally")
+    ffmpeg,_=tool_paths()
     frames=verified_frames(chunks,seed)
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="grid-render-",dir=output.parent) as tmp:
@@ -139,21 +176,8 @@ def assemble(chunks,seed,output):
         for i,raw in frames.items():(root/f"frame-{i:06d}.png").write_bytes(raw)
         video=root/"result.mp4"
         cmd=[ffmpeg,"-nostdin","-hide_banner","-loglevel","error","-protocol_whitelist","file,pipe","-framerate",str(FPS),"-start_number","0","-i","frame-%06d.png","-frames:v",str(FRAMES),"-c:v","libx264","-threads","2","-pix_fmt","yuv420p","-crf","18","-movflags","+faststart",str(video)]
-        subprocess.run(cmd,cwd=root,check=True,timeout=120,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-        probe=json.loads(subprocess.check_output([ffprobe,"-v","error","-count_frames","-select_streams","v:0","-show_streams","-show_format","-of","json",str(video)],timeout=120))
-        stream=probe["streams"][0]
-        if (stream["codec_name"],stream["width"],stream["height"],int(stream["nb_read_frames"]))!=("h264",WIDTH,HEIGHT,FRAMES) or abs(float(probe["format"]["duration"])-FRAMES/FPS)>1/FPS:
-            raise ContractError("video contract failed")
-        # Independent decoded order oracle: read low-resolution strip of index markers.
-        raw=subprocess.check_output([ffmpeg,"-nostdin","-v","error","-i",str(video),"-vf","crop=134:16:1080:680","-f","rawvideo","-pix_fmt","rgb24","pipe:1"],timeout=120)
-        stride=134*16*3
-        if len(raw)!=FRAMES*stride:raise ContractError("decoded frame count mismatch")
-        for i in range(FRAMES):
-            value=0
-            for bit in range(7):
-                pos=i*stride+(8*134+bit*19+8)*3
-                if sum(raw[pos:pos+3])>400:value|=1<<bit
-            if value!=i:raise ContractError("decoded frame order mismatch")
+        subprocess.run(cmd,cwd=root,check=True,timeout=120,stdout=subprocess.DEVNULL,stderr=None,**tool_options())
+        report=verify_video(video,seed)
         with output.open("xb") as dest:
             with video.open("rb") as src:shutil.copyfileobj(src,dest)
-        return {"scene":SCENE,"seed":seed,"frames":FRAMES,"fps":FPS,"width":WIDTH,"height":HEIGHT,"codec":"h264","duration":float(probe["format"]["duration"]),"digest":hashlib.sha256(output.read_bytes()).hexdigest()}
+        return report

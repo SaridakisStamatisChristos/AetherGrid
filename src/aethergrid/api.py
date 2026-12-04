@@ -231,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(200,s.open_session(w,body["boot"],body["inventory"]))
                 boot=self.headers.get("X-Worker-Boot")
                 if not boot or boot=="idle":raise Forbidden("worker session required")
-                raw_match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/uploads/(result\.json|frames\.zip|result\.bin)",path)
+                raw_match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/uploads/(result\.json|frames\.zip|result\.bin|result\.mp4)",path)
                 if raw_match and self.headers.get("Content-Type")=="application/octet-stream":
                     if self.headers.get("Transfer-Encoding"):raise ContractError("chunked upload unsupported")
                     lengths=self.headers.get_all("Content-Length",[])
@@ -257,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
                     if body["boot"]!=boot:raise Forbidden("boot mismatch")
                     s.heartbeat(w,boot,body["inventory"])
                     return self.send_json(200,{"ok":True})
-                match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/(start|renew|complete|fail|canceled|log|uploads/(?:result\.json|frames\.zip|result\.bin))",path)
+                match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/(start|renew|complete|fail|canceled|log|uploads/(?:result\.json|frames\.zip|result\.bin|result\.mp4))",path)
                 if not match: raise KeyError(path)
                 a,action=match.groups()
                 if action=="complete":

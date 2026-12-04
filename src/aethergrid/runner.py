@@ -41,6 +41,12 @@ class PosixChild:
 
 def launch(argv,cwd):
     env={k:os.environ[k] for k in ("SYSTEMROOT","WINDIR","TEMP","TMP","LANG","LC_ALL") if k in os.environ}
+    # Local executable paths are resolved only from the trusted installation
+    # environment, never from a job parameter or submitted environment.
+    import shutil
+    for tool in ("ffmpeg","ffprobe"):
+        found=shutil.which(tool)
+        if found:env["AETHERGRID_LOCAL_"+tool.upper()]=str(Path(found).resolve())
     if os.name=="nt":
         from .winjob import WindowsChild
         return WindowsChild(argv,cwd,env)

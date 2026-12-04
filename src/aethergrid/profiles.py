@@ -11,7 +11,7 @@ def fingerprints():
     hashes={}
     for profile in sorted(PROFILE_OUTPUT):
         if profile=="adapter_fixture":continue
-        files=common+("render.py",) if profile=="render_frames" else common
+        files=common+("render.py",) if profile in ("render_frames","render_assemble") else common
         # Normalize checkout line endings, not code. Interpreter/OS telemetry is separate.
         source={name:hashlib.sha256((root/name).read_bytes().replace(b"\r\n",b"\n")).hexdigest() for name in files}
         hashes[profile+":1"]=hashlib.sha256(canonical({"profile":profile,"version":"1","source":source})).hexdigest()
@@ -57,6 +57,13 @@ def installed_profiles(root=None):
                 out["adapter_fixture:1"]=h
     return out
 
+def worker_profiles(root):
+    import shutil
+    out=installed_profiles(root)
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        out.pop("render_assemble:1",None)
+    return out
+
 def manifests(root):
     from .domain import PROFILE_OUTPUT
     hashes=installed_profiles(root)
@@ -66,6 +73,7 @@ def manifests(root):
         "render_frames":{"seed":"uint64","start":"integer 0..119","count":"integer 1..12"},
         "file_transform":{"operation":["ascii_upper","reverse"]},
         "pi_reduce":{"seed":"uint64","count":"integer 1..10000000","shard_size":"integer 1..10000000"},
-        "adapter_fixture":{"operation":["xor_a5"]}
+        "adapter_fixture":{"operation":["xor_a5"]},
+        "render_assemble":{"seed":"uint64","chunks":"integer 10..120"}
     }
     return [{"schema_version":1,"id":key.split(":")[0],"version":"1","fingerprint":h,"parameters":params[key.split(":")[0]],"output":PROFILE_OUTPUT[key.split(":")[0]],"max_blob_bytes":1048576,"platforms":["linux","windows"],"retry_policy":"pure"} for key,h in sorted(hashes.items())]

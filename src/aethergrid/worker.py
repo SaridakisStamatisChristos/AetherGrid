@@ -12,7 +12,7 @@ from .client import Client,ApiError
 from .domain import validate_job,canonical,identifier,name,sha,integer
 from .hardware import inventory
 from .runner import launch,Guard
-from .profiles import installed_profiles
+from .profiles import worker_profiles
 
 from .private_files import write_private as private_write,require_private
 
@@ -80,7 +80,7 @@ def work_loop(client,root,journal,boot,report,once,stop):
                     if exc.status!=503 or attempt==2:raise
                 time.sleep(.05)
         profile_key=spec["profile"]["id"]+":"+spec["profile"]["version"]
-        if grant.get("profile_fingerprint")!=installed_profiles(root).get(profile_key):
+        if grant.get("profile_fingerprint")!=worker_profiles(root).get(profile_key):
             call("fail",reason="PROFILE_MISMATCH",transient=False)
             if once:return False
             continue

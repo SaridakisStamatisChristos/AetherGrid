@@ -46,7 +46,7 @@ class Grid:
 
     def render(self,spec,key,output,timeout=180):
         from .domain import fields,integer
-        from .render import assemble,FRAMES,FPS,WIDTH,HEIGHT
+        from .render import verify_video,FRAMES,FPS,WIDTH,HEIGHT
         fields(spec,("seed","frames","fps","width","height","shard_size"))
         seed=integer(spec["seed"],0,2**64-1)
         for k,expected in (("frames",FRAMES),("fps",FPS),("width",WIDTH),("height",HEIGHT)):
@@ -57,16 +57,28 @@ class Grid:
         import shutil
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):raise RuntimeError("install FFmpeg and ffprobe locally")
         nodes=[{"name":f"frame-{i:06d}","spec":job("render_frames",{"seed":seed,"start":i,"count":min(size,FRAMES-i)},resources={"cpu_slots":1,"memory_mib":256,"scratch_mib":64}),"after":[]} for i in range(0,FRAMES,size)]
+        import uuid
+        labels=[n["name"] for n in nodes]
+        deps=[str(uuid.uuid4()) for _ in labels]
+        reducer=job("render_assemble",{"seed":seed,"chunks":len(labels)},dependencies=deps,inputs=[{"name":f"chunk-{i}.zip","job":dep,"output":"frames.zip"} for i,dep in enumerate(deps)],resources={"cpu_slots":1,"memory_mib":384,"scratch_mib":64},timeout_ms=180000)
+        reducer["dependencies"]=[]
+        reducer["inputs"]=[{"name":f"chunk-{i}.zip","node":label,"output":"frames.zip"} for i,label in enumerate(labels)]
+        nodes.append({"name":"assemble","spec":reducer,"after":labels})
         wf=self.workflow(nodes,key)
         end=time.monotonic()+timeout
-        chunks=[];receipts=[]
-        for label,j in sorted(wf["jobs"].items()):
-            row=self.wait(j,max(0,end-time.monotonic()))
-            if row["state"]!="SUCCEEDED":raise RuntimeError("render shard failed: "+j)
-            data=self.result(j)
-            chunks.append(data);receipts.append(row["receipt"])
-        report=assemble(chunks,seed,output)
-        report.update({"workflow":wf["id"],"jobs":wf["jobs"],"receipts":receipts,"artifact_bytes":sum(map(len,chunks))})
+        row=self.wait(wf["jobs"]["assemble"],max(0,end-time.monotonic()))
+        if row["state"]!="SUCCEEDED":raise RuntimeError("render assembly failed: "+wf["jobs"]["assemble"])
+        # Download to a private temporary path; only publish after independent
+        # validation of the accepted MP4's decoded frame sequence.
+        import tempfile,os
+        output=Path(output)
+        with tempfile.TemporaryDirectory(prefix=".grid-render-verify-",dir=output.parent) as tmp:
+            candidate=Path(tmp)/"candidate.mp4"
+            self.download(row["receipt"]["output"]["digest"],candidate)
+            report=verify_video(candidate,seed)
+            os.link(candidate,output)
+        receipts=[self.status(wf["jobs"][label])["receipt"] for label in labels]
+        report.update({"workflow":wf["id"],"jobs":wf["jobs"],"receipts":receipts,"assembly_receipt":row["receipt"],"artifact_bytes":sum(x["output"]["size"] for x in receipts)})
         return report
 
     def jobs(self,after=0,limit=100,state=None,search=None):

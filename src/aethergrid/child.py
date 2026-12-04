@@ -46,6 +46,14 @@ def run_profile(spec):
     if spec["profile"]["id"]=="render_frames":
         from .render import render_range
         result=render_range(spec["parameters"])
+    elif spec["profile"]["id"]=="render_assemble":
+        from .render import assemble
+        p=spec["parameters"]
+        chunks=[Path(f"chunk-{i}.zip").read_bytes() for i in range(p["chunks"])]
+        assemble(chunks,p["seed"],Path("result.mp4"))
+        if Path("result.mp4").stat().st_size>spec["outputs"][0]["max_bytes"]:
+            raise ValueError("video output exceeds quota")
+        return 0
     elif spec["profile"]["id"]=="adapter_fixture":
         from aethergrid_adapter_fixture import transform
         result=transform(Path("input.bin").read_bytes())

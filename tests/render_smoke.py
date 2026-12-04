@@ -41,7 +41,10 @@ def main():
             start=time.monotonic()
             report=grid.render({"seed":42,"frames":120,"fps":12,"width":1280,"height":720,"shard_size":12},"render-evidence",out/"pi-convergence.mp4",120)
             assert len({receipt["worker"] for receipt in report["receipts"]})==2
-            assert len(report["jobs"])==10
+            assert len(report["jobs"])==11
+            assert report["assembly_receipt"]["profile"]["id"]=="render_assemble"
+            assert len(report["assembly_receipt"]["inputs"])==10
+            assert report["assembly_receipt"]["output"]["digest"]==report["digest"]
             report.update({"mode":"two worker processes on one host","elapsed_s":time.monotonic()-start})
             (out/"manifest.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
             from aethergrid.render import frame

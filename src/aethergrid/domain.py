@@ -13,7 +13,7 @@ class Conflict(RuntimeError):
 
 MAX_JSON = 65536
 MAX_U64 = (1 << 64) - 1
-PROFILE_OUTPUT = {"monte_carlo_pi": "result.json", "grid_search": "result.json", "render_frames": "frames.zip", "file_transform":"result.bin", "pi_reduce":"result.json","adapter_fixture":"result.bin"}
+PROFILE_OUTPUT = {"monte_carlo_pi": "result.json", "grid_search": "result.json", "render_frames": "frames.zip", "file_transform":"result.bin", "pi_reduce":"result.json","adapter_fixture":"result.bin","render_assemble":"result.mp4"}
 RESOURCES = ("cpu_slots", "memory_mib", "scratch_mib")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
@@ -59,8 +59,8 @@ def identifier(value):
         raise ContractError("invalid UUID") from exc
     return value
 
-def strings(value, allowed=None):
-    if type(value) is not list or len(value) > 64:
+def strings(value, allowed=None, *, maximum=64):
+    if type(value) is not list or len(value) > maximum:
         raise ContractError("invalid list")
     for item in value:
         name(item)
@@ -96,6 +96,10 @@ def validate_parameters(profile, p):
         integer(p["count"],1,12)
         if p["start"]+p["count"]>120:
             raise ContractError("frame range outside scene")
+    elif profile=="render_assemble":
+        fields(p,("seed","chunks"))
+        integer(p["seed"],0,MAX_U64)
+        integer(p["chunks"],10,120)
     elif profile=="adapter_fixture":
         fields(p,("operation",))
         if p["operation"]!="xor_a5":raise ContractError("unapproved fixture operation")
@@ -134,7 +138,7 @@ def validate_job(value):
     if len(set(deps)) != len(deps):
         raise ContractError("duplicate dependency")
     inputs=value["inputs"]
-    if type(inputs) is not list or len(inputs)>64:raise ContractError("invalid input list")
+    if type(inputs) is not list or len(inputs)>(120 if p["id"]=="render_assemble" else 64):raise ContractError("invalid input list")
     names=[]
     for item in inputs:
         if type(item) is not dict:raise ContractError("invalid input")
@@ -148,6 +152,8 @@ def validate_job(value):
     if len(set(n.lower() for n in names))!=len(names):raise ContractError("duplicate input name")
     if p["id"] in ("file_transform","adapter_fixture"):
         if names!=["input.bin"]:raise ContractError("transform requires input.bin")
+    elif p["id"]=="render_assemble":
+        if names!=[f"chunk-{i}.zip" for i in range(value["parameters"]["chunks"])]:raise ContractError("assembler requires ordered frame chunks")
     elif p["id"]=="pi_reduce":
         n=(value["parameters"]["count"]+value["parameters"]["shard_size"]-1)//value["parameters"]["shard_size"]
         if names!=[f"shard-{i}.json" for i in range(n)]:raise ContractError("reducer requires ordered shards")
@@ -172,7 +178,7 @@ def job(profile="monte_carlo_pi", parameters=None, **changes):
         parameters=parameters if parameters is not None else {"seed":42,"start":0,"count":100},
         resources={"cpu_slots":1,"memory_mib":128,"scratch_mib":64},
         requirements={"os":[],"arch":[],"tags":[]}, inputs=[],
-        outputs=[{"name":PROFILE_OUTPUT[profile],"max_bytes":1048576 if profile in ("file_transform","render_frames","adapter_fixture") else 4096}], priority=0,
+        outputs=[{"name":PROFILE_OUTPUT[profile],"max_bytes":1048576 if profile in ("file_transform","render_frames","adapter_fixture","render_assemble") else 4096}], priority=0,
         timeout_ms=60000,max_attempts=3,retry_policy="pure",dependencies=[])
     base.update(changes)
     return validate_job(base)

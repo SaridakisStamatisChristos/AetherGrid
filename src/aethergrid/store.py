@@ -239,7 +239,7 @@ class Store:
             label=name(node["name"])
             if label in by_name:
                 raise ContractError("duplicate node")
-            after=strings(node["after"])
+            after=strings(node["after"],maximum=256)
             raw=node["spec"]
             if type(raw) is not dict or "inputs" not in raw or type(raw["inputs"]) is not list or raw.get("dependencies")!=[]:raise ContractError("use workflow after edges")
             # Validate local references using temporary UUIDs, then bind real IDs in transaction.

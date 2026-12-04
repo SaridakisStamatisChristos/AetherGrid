@@ -19,3 +19,10 @@ def test_frame_partition():
 def test_profile_bounds():
     with pytest.raises(ContractError):
         job(profile="render_frames",parameters={"seed":42,"start":119,"count":2},outputs=[{"name":"frames.zip","max_bytes":1048576}])
+
+def test_assembly_input_contract():
+    import uuid
+    deps=[str(uuid.uuid4()) for _ in range(10)]
+    inputs=[{"name":f"chunk-{i}.zip","job":j,"output":"frames.zip"} for i,j in enumerate(deps)]
+    assert job("render_assemble",{"seed":42,"chunks":10},inputs=inputs,dependencies=deps)["outputs"][0]["name"]=="result.mp4"
+    with pytest.raises(ContractError):job("render_assemble",{"seed":42,"chunks":10},inputs=inputs[:-1],dependencies=deps)

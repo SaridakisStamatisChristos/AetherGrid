@@ -34,5 +34,5 @@ def test_locked_api_contract_and_profiles(live):
     assert schema["openapi"]=="3.1.0"
     assert schema["paths"]["/v1/jobs"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]=="#/components/schemas/JobSpec"
     profiles=op.call("/v1/profiles")
-    assert len(profiles)==5
+    assert len(profiles)==6
     assert all(len(p["fingerprint"])==64 for p in profiles)
