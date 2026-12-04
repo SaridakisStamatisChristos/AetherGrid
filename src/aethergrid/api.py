@@ -187,12 +187,26 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/v1/workers/me/") or path.startswith("/v1/attempts/"):
                 w=self.actor("worker")
                 if not post: raise KeyError(path)
-                body=self.body()
                 if path=="/v1/workers/me/session/open":
+                    body=self.body()
                     fields(body,("boot","inventory"))
                     return self.send_json(200,s.open_session(w,body["boot"],body["inventory"]))
                 boot=self.headers.get("X-Worker-Boot")
                 if not boot or boot=="idle":raise Forbidden("worker session required")
+                raw_match=re.fullmatch(r"/v1/attempts/([0-9a-f-]{36})/uploads/(result\.json|frames\.zip)",path)
+                if raw_match and self.headers.get("Content-Type")=="application/octet-stream":
+                    if self.headers.get("Transfer-Encoding"):raise ContractError("chunked upload unsupported")
+                    lengths=self.headers.get_all("Content-Length",[])
+                    generations=self.headers.get_all("X-Attempt-Generation",[])
+                    digests=self.headers.get_all("X-Content-SHA256",[])
+                    if len(lengths)!=1 or not lengths[0].isdigit() or len(generations)!=1 or not generations[0].isdigit() or len(digests)!=1:
+                        raise ContractError("missing transfer metadata")
+                    size=int(lengths[0])
+                    if size>1048576:raise OverflowError()
+                    a,logical=raw_match.groups()
+                    result=s.stage_stream(w,a,int(generations[0]),logical,self.rfile,digests[0],size,boot=boot)
+                    return self.send_json(200,result)
+                body=self.body()
                 if path=="/v1/workers/me/session/close":
                     fields(body,())
                     s.close_session(w,boot)

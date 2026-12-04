@@ -1,5 +1,5 @@
 """Single-job pull worker for explicitly enrolled, approved CPU workloads."""
-import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -116,7 +116,10 @@ def work_loop(client,root,journal,boot,report,once,stop):
                     if out.is_symlink() or not out.is_file() or out.stat().st_size>spec["outputs"][0]["max_bytes"]:
                         call("fail",reason="OUTPUT_CONTRACT",transient=False)
                     else:
-                        m=call("uploads/"+logical,base64=base64.b64encode(out.read_bytes()).decode())
+                        with out.open("rb") as source:
+                            h=hashlib.file_digest(source,"sha256").hexdigest()
+                            source.seek(0)
+                            m=client.upload(endpoint+"/uploads/"+logical,source,g,h,out.stat().st_size)
                         call("complete",manifest=m)
                         completed=True
                 elif stopping():

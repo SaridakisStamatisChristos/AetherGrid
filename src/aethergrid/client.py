@@ -41,3 +41,19 @@ class Client:
             return data
         finally:
             conn.close()
+
+    def upload(self,path,source,generation,digest,size):
+        from .domain import sha,integer
+        sha(digest);integer(size,0,1048576);integer(generation,1,2**31-1)
+        if not path.startswith("/v1/attempts/") or self.boot is None:raise ValueError("worker session required")
+        conn=http.client.HTTPSConnection(self.host,self.port,timeout=self.timeout,context=self.context)
+        try:
+            conn.connect();check_peer(conn.sock,self.pin)
+            headers={"Authorization":"Bearer "+self.credential,"X-Worker-Boot":self.boot,"Content-Type":"application/octet-stream","Content-Length":str(size),"X-Content-SHA256":digest,"X-Attempt-Generation":str(generation)}
+            conn.request("POST",path,body=source,headers=headers)
+            response=conn.getresponse();raw=response.read(65537)
+            if len(raw)>65536:raise ValueError("response limit")
+            data=json.loads(raw)
+            if response.status>=400:raise ApiError(response.status,data.get("code","ERROR"))
+            return data
+        finally:conn.close()

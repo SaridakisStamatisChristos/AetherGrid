@@ -532,23 +532,37 @@ class Store:
         return {"checked":len(refs),"failures":failures,"ready":not failures}
 
     def stage(self,w,a,g,logical,data,*,boot=None):
-        """Bound physical blob storage, including unreferenced finalizations.
-        Serialize filesystem writes; never hold a DB write transaction during IO.
-        """
-        from .cas import put,path,usage
+        import io
+        if type(data) is not bytes:raise ContractError("invalid blob")
+        return self.stage_stream(w,a,g,logical,io.BytesIO(data),hashlib.sha256(data).hexdigest(),len(data),boot=boot)
+
+    def stage_stream(self,w,a,g,logical,source,h,size,*,boot=None):
+        from .cas import put_stream,path,usage,verify
+        sha(h);integer(size,0,1048576)
         with self.blob_lock:
             with self.connection() as c:
                 row=self._owned(c,w,a,g,("STARTED",),boot)
                 output=decoded(row["spec"])["outputs"][0]
-                if logical!=output["name"] or not isinstance(data,bytes) or len(data)>output["max_bytes"]:
+                if logical!=output["name"] or size>output["max_bytes"]:
                     raise ContractError("output contract violation")
-                h=hashlib.sha256(data).hexdigest()
-                old=c.execute("SELECT digest FROM staged WHERE attempt=? AND name=?",(a,logical)).fetchone()
-                if old and old[0]!=h:
+                old=c.execute("SELECT digest,size FROM staged WHERE attempt=? AND name=?",(a,logical)).fetchone()
+                if old and (old["digest"]!=h or old["size"]!=size):
                     raise Conflict("different staged result")
-            if not path(self.root,h).exists() and usage(self.root)+len(data)>self.storage_quota_bytes:
-                raise OverflowError("blob storage quota")
-            h,size=put(self.root,data)
+            # Deduplicated data still must be read and independently hashed.
+            # Existing blob verification does not substitute for request-body validation.
+            if path(self.root,h).exists():
+                verify(self.root,h,size)
+                digest=hashlib.sha256()
+                remaining=size
+                while remaining:
+                    chunk=source.read(min(65536,remaining))
+                    if not chunk or len(chunk)>remaining:raise ContractError("truncated blob")
+                    digest.update(chunk);remaining-=len(chunk)
+                if digest.hexdigest()!=h:raise ContractError("blob digest mismatch")
+            else:
+                if usage(self.root)+size>self.storage_quota_bytes:
+                    raise OverflowError("blob storage quota")
+                put_stream(self.root,source,h,size)
             with self.tx() as c:
                 self._owned(c,w,a,g,("STARTED",),boot)
                 c.execute("INSERT OR IGNORE INTO blobs VALUES(?,?)",(h,size))
