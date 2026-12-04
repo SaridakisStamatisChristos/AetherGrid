@@ -138,7 +138,7 @@ def tool_paths():
     return ffmpeg,ffprobe
 
 def tool_options():
-    if sys.platform!="linux":return {}
+    if sys.platform!="linux" or "AETHERGRID_LOCAL_FFMPEG" not in os.environ:return {}
     # The fixed assembly child is single-threaded. Kill tool children if it dies.
     import ctypes
     libc=ctypes.CDLL(None,use_errno=True)

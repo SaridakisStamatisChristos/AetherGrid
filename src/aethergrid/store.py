@@ -256,7 +256,7 @@ class Store:
                 raise ContractError("cycle or missing dependency")
             order.extend(ready)
             pending.difference_update(ready)
-        h=digest(nodes)
+        h=digest(nodes,max_bytes=1_000_000)
         with self.tx() as c:
             old=c.execute("SELECT workflows.* FROM workflow_keys JOIN workflows ON workflows.id=workflow_keys.id WHERE key=?",(key,)).fetchone()
             if old:

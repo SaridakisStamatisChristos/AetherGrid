@@ -19,17 +19,17 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
 DEVICES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1,10)), *(f"LPT{i}" for i in range(1,10))}
 
-def canonical(value):
+def canonical(value, *, max_bytes=MAX_JSON):
     try:
         raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
     except (ValueError, TypeError, RecursionError) as exc:
         raise ContractError("invalid JSON") from exc
-    if len(raw) > MAX_JSON:
+    if len(raw) > max_bytes:
         raise ContractError("JSON too large")
     return raw
 
-def digest(value):
-    return hashlib.sha256(canonical(value)).hexdigest()
+def digest(value, *, max_bytes=MAX_JSON):
+    return hashlib.sha256(canonical(value,max_bytes=max_bytes)).hexdigest()
 
 def integer(value, low, high):
     if type(value) is not int or not low <= value <= high:

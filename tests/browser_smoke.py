@@ -16,6 +16,19 @@ from aethergrid.hardware import inventory
 from aethergrid.worker import private_write
 from aethergrid.domain import canonical,job
 
+def assert_contrast(page):
+    # WCAG relative luminance of the actual computed palette pairs.
+    pairs=page.evaluate("""() => {const s=getComputedStyle(document.body);
+        const get=k=>s.getPropertyValue(k).trim();
+        return [['--fg','--bg'],['--fg','--panel'],['--muted','--panel'],['--muted','--bg'],['--fg','--button'],['--accent','--button'],['--danger','--bg']].map(([a,b])=>[get(a),get(b)]);}""")
+    def luminance(hex_color):
+        rgb=[int(hex_color[i:i+2],16)/255 for i in (1,3,5)]
+        c=[x/12.92 if x<=.04045 else ((x+.055)/1.055)**2.4 for x in rgb]
+        return sum(x*y for x,y in zip(c,(.2126,.7152,.0722)))
+    for a,b in pairs:
+        x,y=sorted((luminance(a),luminance(b)))
+        assert (y+.05)/(x+.05)>=4.5,(a,b)
+
 def main():
     out=Path(os.environ.get("AETHERGRID_SCREENSHOTS","evidence/screenshots")).resolve()
     out.mkdir(parents=True,exist_ok=True)
@@ -44,9 +57,14 @@ def main():
                 page=ctx.new_page()
                 page.on("dialog",lambda dialog:dialog.accept())
                 page.goto(endpoint)
-                page.locator("#credential").fill(admin)
-                page.get_by_role("button",name="Connect",exact=True).click()
+                # Actual keyboard navigation to credential and submit.
+                page.keyboard.press("Tab")
+                page.keyboard.press("Tab")
+                assert page.locator("#credential").evaluate("(e)=>document.activeElement===e")
+                page.keyboard.type(admin)
+                page.keyboard.press("Enter")
                 page.get_by_role("heading",name="Grid overview").wait_for()
+                assert_contrast(page)
                 page.screenshot(path=str(out/"01-overview.png"),full_page=True)
                 page.get_by_role("button",name="Nodes",exact=True).click()
                 page.get_by_role("heading",name="Worker inventory").wait_for()
@@ -123,6 +141,7 @@ def main():
                 page.get_by_role("button",name="Light / dark").click()
                 page.get_by_role("button",name="Overview",exact=True).click()
                 page.get_by_role("heading",name="Grid overview").wait_for()
+                assert_contrast(page)
                 page.screenshot(path=str(out/"07-light.png"),full_page=True)
                 page.route("**/v1/metrics",lambda route:route.abort())
                 page.get_by_role("button",name="Nodes",exact=True).click()
@@ -134,6 +153,8 @@ def main():
                 page.get_by_role("button",name="Overview",exact=True).click()
                 page.get_by_role("heading",name="Grid overview").wait_for()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                assert page.locator(".node-summary").is_visible()
+                assert_contrast(page)
                 page.screenshot(path=str(out/"05-mobile.png"),full_page=True)
                 page.get_by_role("button",name="Sign out").click()
                 page.get_by_role("heading",name="Operator access").wait_for()
