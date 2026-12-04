@@ -19,14 +19,14 @@ flowchart LR
 
 ## Current working surfaces
 
-- Five approved profiles: indexed Monte Carlo, grid search, frame rendering, binary transformation and exact-rational pi reduction.
+- Five built-in approved profiles: indexed Monte Carlo, grid search, frame rendering, binary transformation and exact-rational pi reduction.
 - Immutable input imports, upstream dependencies, durable canonical scientific experiments and verified result provenance.
-- Operator Python SDK, runnable adapter fixture, experiment CSV output and rendering CLI.
+- Operator Python SDK, separately installable explicitly approved external fixture, experiment CSV output and rendering CLI.
 - Atomic workflows, transactional reservations, generation fencing and bounded retry.
 - Private CA, server certificate pinning, one-time pairing and scoped worker credentials.
 - Real child processes, CPU/memory/scratch admission and local lease watchdog.
-- Operator CLI, browser login, dashboard, job history and verified artifact download.
-- Snapshot/restore with new trust credentials.
+- Operator CLI, browser login, live telemetry, SVG topology/DAG, job filtering, clone/cancel, bounded attempt logs and verified artifact downloads.
+- Snapshot/restore with new trust credentials, startup integrity checks and explicit retention-aware CAS collection.
 - CPU frame range fixture and validated FFmpeg assembly; actual distributed video evidence passed at 4c1ca01.
 
 ## Evidence
@@ -41,7 +41,7 @@ These are process-level distributed tests on CI hosts, not physical-LAN deployme
 
 ## Development install
 
-Clone the implementation branch. Python 3.11 or 3.12 is the declared support target. Only scoped Python 3.11 evidence is currently available.
+Clone the implementation branch. Python 3.11 or 3.12 is the declared support target. All four clean installed-package OS/Python combinations passed at `00830ebf`; subsequent changes require qualification at their own revision.
 
 Ubuntu:
 ```sh
@@ -59,12 +59,21 @@ aethergrid doctor
 aethergrid compute-local examples/pi-job.json
 ```
 
-Use [operator runbook](docs/operations.md) for a loopback development run. Production hardening, full release matrix and remaining requirements must be completed before v1.0.
+Use [operator runbook](docs/operations.md) for a loopback development run. See the current qualification ledger and remaining acceptance requirements before any deployment or v1.0 release.
 
 ## Boundaries
 
 No arbitrary remote shell, uploaded executable execution, automatic discovery or remote installation. No hostile-code sandbox, GPU support, exactly-once computation or verified physical-LAN claim. Do not expose this development candidate to public networks. G–L remain untouched.
 
-Closure I adds per-process worker sessions, clone fencing, operator reconciliation, storage and queue quotas, GC preview and fault tests. See the acceptance ledger for exact evidence and remaining gaps.
+Closure I adds per-process worker sessions, clone fencing, operator reconciliation, storage and queue quotas, retention-aware GC and fault tests. See the acceptance ledger for exact evidence and remaining gaps.
 
 Closure II introduces immutable inputs, a real distributed reducer, durable experiment manifests and a Python operator SDK. See [adapter contracts](docs/adapters.md) and [updated runbook](docs/operations.md). Actual sibling integration is future work.
+
+## Integrated qualification checkpoint
+
+- [Six-job release matrix](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47302816410) passed at `00830ebf` (Ubuntu and Windows, Python 3.11/3.12, browser/render and capacity).
+- [301-test core](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47303298164), [worker portability](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47303286598) and [browser controls](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47303286467) passed at `aba30bda`.
+- [Measured capacity benchmark](https://github.com/SaridakisStamatisChristos/AetherGrid/actions/runs/47301479170) at `22cf4d43`: 100/1,000/10,000 queue sizes, first 100 claims per size; six real scientific runs with 1/2/4 workers and matching independent exact oracle. Not a LAN benchmark or universal speedup claim.
+- [Original handoff](docs/master-handoff.md), [current acceptance ledger](docs/evidence.md), [OpenAPI document](src/aethergrid/openapi.json).
+
+Full release qualification is rerun for the consolidated revision. No release, license selection or merge is implied by green CI. Manual visual review, independent assurance, deployment evidence and the remaining specification gaps are explicitly tracked.

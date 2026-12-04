@@ -28,7 +28,7 @@ aethergrid workers list --ca grid-data/pki/ca.pem --fingerprint PIN
 aethergrid experiment run examples/pi-sweep.json --ca grid-data/pki/ca.pem --fingerprint PIN --key experiment-demo-1
 ```
 
-The same idempotency key with the same experiment plan reuses its submitted workflow; the CLI downloads accepted outputs and reduces counts. If the experiment times out, the workflow persists.
+The canonical experiment identity reuses its submitted workflow; the reducer executes as an approved worker job and the CLI downloads verified accepted results. If the experiment times out, the workflow persists.
 
 For browser access, independently verify the server fingerprint and configure the private CA in a dedicated local browser profile via the browser/OS's documented trust mechanism. The project never modifies system trust automatically. Navigate to https://127.0.0.1:8745 and authenticate as operator. Never bypass certificate warnings for a real deployment.
 
@@ -48,11 +48,11 @@ aethergrid backup create --data-dir grid-data --out backup-demo
 aethergrid backup verify backup-demo
 aethergrid backup restore backup-demo --out restored-grid
 ```
-Restore replaces trust and revokes old workers. Store backup directories privately; they include operational metadata and hashed credentials, not private server keys. Current backup is not a power-loss-certified snapshot. No GC is enabled.
+Restore replaces trust and revokes old workers. Store backup directories privately; they include operational metadata and hashed credentials, not private server keys. Snapshot publication flushes copied files and directory metadata where supported; this is not a power-loss-certified snapshot. Explicit GC is available as described below.
 
 ## Recovery limitations
 
-On coordinator restart, prior leases are fenced and workers quarantined. Worker boot/session reconciliation is not yet complete; revoke the old identity and explicitly pair a fresh worker directory after confirming no old process is active. Never delete an active-attempt journal before independently verifying termination. Windows credential ACL hardening, process-grandchild/kill fault tests and network partition verification are outstanding.
+On coordinator restart, prior leases are fenced and workers quarantined. Boot/session fencing and explicit reconciliation are implemented. Inspect the local journal and confirm the owned process tree has terminated before recovering. Windows protected credential ACLs, child/grandchild termination and actual endpoint-disconnect tests have passed in scoped CI; no claim of containment against hostile privileged users.
 
 LAN test plan after acceptance: install identical pinned package on authorized machines, initialize with selected private IPv4 SAN, start with --listen-lan --host ADDRESS, transfer the CA out of band and verify the server fingerprint, permit only the chosen private subnet via operator-managed firewall, pair separately, compare one/two-worker results, interrupt one worker, check fencing and recovery, restore a verified backup. No automatic firewall changes or network scanning.
 
@@ -65,9 +65,9 @@ aethergrid worker quarantine WORKER_ID --ca grid-data/pki/ca.pem --fingerprint P
 aethergrid worker reconcile WORKER_ID --confirm-terminated --ca grid-data/pki/ca.pem --fingerprint PIN
 ```
 
-A stale local active-attempt journal still requires operator inspection and manual removal only after confirmed termination. This is conservative manual recovery, not autonomous orphan-process recovery. A malicious credential holder is not a trusted worker; revoke compromised credentials rather than reconcile them.
+A stale local active-attempt journal requires operator inspection and explicit recovery after confirmed termination. This is conservative manual recovery, not autonomous orphan-process recovery. A malicious credential holder is not a trusted worker; revoke compromised credentials rather than reconcile them.
 
-Coordinator serve options: --storage-quota-bytes (default 1073741824) and --max-pending-jobs (default 10000). Storage quota covers CAS file bytes including orphans; SQLite, logs and other directories are not covered. Pending queue capacity excludes terminal records. GET /v1/storage and GET /v1/storage/gc-plan are operator-only; the latter is a read-only preview retaining accepted and active staged artifacts. No destructive GC operation is enabled.
+Coordinator serve options: --storage-quota-bytes (default 1073741824) and --max-pending-jobs (default 10000). Storage quota covers CAS file bytes including orphans; SQLite, logs and other directories are not covered. Pending queue capacity excludes terminal records. GET /v1/storage and GET /v1/storage/gc-plan are operator-only; the latter is a read-only preview retaining accepted and active staged artifacts. Explicit selected-digest collection is available; it rechecks references and retention before unlinking.
 
 ## Transfer and profile compatibility changes
 
@@ -82,3 +82,40 @@ Operator imports immutable bytes with `aethergrid artifact import FILE --ca CA -
 Use `aethergrid experiment run examples/pi-sweep.json --ca CA --fingerprint PIN --csv results.csv` for canonical durable pi experiments with a real worker reducer. Run `aethergrid experiment list` or `aethergrid experiment status ID` with the same network options. Re-submission of identical seed, trial count and shard size returns the existing experiment. Max 64 shards. The old optional --key flag is retained for CLI compatibility but canonical identity controls reuse.
 
 `aethergrid render run examples/render-demo.json --ca CA --fingerprint PIN --key render-demo --out pi.mp4` submits a durable render workflow and verifies/assembles its 120 frames with locally installed FFmpeg. Use the same key and spec to reuse completed jobs; output must be a new path. Currently the fixture is 1280x720, 12 fps, 10 seconds, with shard size 1–12. Encoding runs on the operator machine. See [adapter contract](adapters.md).
+
+## Current maintenance commands
+
+Inspect the journal on the worker host, after stopping the worker service. Verify the entire owned process tree independently; a missing recorded child identity does not prove all descendants stopped. Only then attest termination. Never use a PID alone to identify or kill a process.
+
+```sh
+aethergrid worker inspect-journal --config worker-a/worker.json
+aethergrid worker recover-local --config worker-a/worker.json --confirm-terminated
+```
+
+Then use the coordinator quarantine/reconcile procedure above (or revoke and enroll anew if compromise is suspected). Resume only after verification. Coordinator restart conservatively fences prior leases, and live retry deadlines use monotonic time. Startup scrub blocks dispatch on missing/corrupt referenced blobs until an explicit successful scrub.
+
+```sh
+aethergrid storage status --ca grid-data/pki/ca.pem --fingerprint PIN
+aethergrid storage gc-plan --ca grid-data/pki/ca.pem --fingerprint PIN
+aethergrid storage gc-collect --ca grid-data/pki/ca.pem --fingerprint PIN --confirm DIGEST
+```
+
+Replace DIGEST with a reviewed eligible digest; never assume the preview is a reservation. The coordinator rechecks retention and all accepted/imported/resolved/live-stage references. No automatic GC or total SQLite/log-size quota is promised. Python stdout/stderr capture is bounded per attempt; native output capture is not comprehensive.
+
+## Authorized physical LAN acceptance (not yet executed)
+
+Use a new private data directory and identical pinned builds. On an authorized coordinator choose its actual private IPv4 address (example 192.168.1.10, replace it):
+
+```sh
+aethergrid coordinator init --data-dir lan-data --host 192.168.1.10
+aethergrid coordinator serve --data-dir lan-data --host 192.168.1.10 --listen-lan
+```
+
+Copy only the CA certificate out of band to each authorized worker, independently check the displayed server fingerprint, and create separate one-time pairing tokens with the operator CLI using `--host 192.168.1.10`. On each worker substitute the verified fingerprint and local CA path:
+
+```sh
+aethergrid worker pair --url https://192.168.1.10:8745 --ca /path/to/ca.pem --fingerprint PIN --config worker-data/worker.json --cpu-slots 1 --memory-mib 256 --scratch-mib 64
+aethergrid worker run --config worker-data/worker.json
+```
+
+On the operator host run the existing experiment and render examples with `--host 192.168.1.10`, compare exact scientific counts and artifact digests against loopback, record overlapping attempt intervals, intentionally disconnect one enrolled worker, verify lease fencing and supervised recovery, then stop the cluster and verify backup/restore. Record OS, Python, build SHA and the measured results without credentials or network secrets. No firewall changes are automatic; restrict access to the authorized private subnet. Do not expose publicly. This is a test procedure, not deployment approval.

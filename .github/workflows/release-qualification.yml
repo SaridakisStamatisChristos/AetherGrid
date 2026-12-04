@@ -1,3 +1,4 @@
+# Consolidated A-F acceptance checkpoint: qualify this exact revision.
 name: Release qualification
 on:
   workflow_dispatch:
