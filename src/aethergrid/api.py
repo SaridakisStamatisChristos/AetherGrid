@@ -10,6 +10,8 @@ from urllib.parse import urlsplit,parse_qs
 from .auth import Auth,Unauthorized,Forbidden
 from .domain import ContractError,Conflict,canonical,fields
 from .tls import server_context
+from .sessions import Sessions,COOKIE
+from pathlib import Path
 
 MAX_BODY=1_500_000
 
@@ -22,6 +24,7 @@ class ApiServer(ThreadingHTTPServer):
             raise ValueError("explicit private IPv4 LAN bind required")
         self.store=store
         self.auth=Auth(store)
+        self.sessions=Sessions()
         self.context=server_context(pki)
         self.slots=threading.BoundedSemaphore(16)
         super().__init__(address,Handler)
@@ -61,12 +64,13 @@ class Handler(BaseHTTPRequestHandler):
     server_version="AetherGrid"
     sys_version=""
     def log_message(self,*args): pass
-    def send_json(self,status,payload):
+    def send_json(self,status,payload,cookie=None):
         raw=json.dumps(payload,allow_nan=False,separators=(",",":")).encode()
         self.send_response(status)
         self.send_header("Content-Type","application/json")
         self.send_header("Content-Length",str(len(raw)))
         self.send_header("Cache-Control","no-store")
+        if cookie:self.send_header("Set-Cookie",cookie)
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Connection","close")
         self.end_headers()
@@ -80,7 +84,24 @@ class Handler(BaseHTTPRequestHandler):
         return v[7:]
 
     def actor(self,role):
+        cookie=self.headers.get("Cookie")
+        if cookie:
+            if role!="operator" or self.headers.get("Authorization"):raise Forbidden("invalid browser role")
+            self.server.sessions.check(cookie,self.headers.get("X-CSRF-Token"),self.command=="POST")
+            return "operator"
         return self.server.auth.authenticate(self.bearer(),role)
+
+    def static(self,path):
+        files={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),"/style.css":("style.css","text/css")}
+        filename,content_type=files[path]
+        raw=(Path(__file__).parent/"web"/filename).read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type",content_type+"; charset=utf-8")
+        self.send_header("Content-Length",str(len(raw)))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        self.end_headers();self.wfile.write(raw)
 
     def body(self):
         if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Type")!="application/json":
@@ -110,17 +131,37 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.headers.get_all("Host")!=[self.server.host_header]:
                 raise Forbidden("invalid host")
-            if self.headers.get("Origin") is not None or self.headers.get("Cookie") is not None:
-                raise Forbidden("browser access not enabled in this API phase")
+            origin=self.headers.get("Origin")
+            cookie=self.headers.get("Cookie")
+            expected="https://"+self.server.host_header
+            if origin is not None and origin!=expected:raise Forbidden("invalid origin")
+            if post and cookie and origin!=expected:raise Forbidden("mutation origin required")
             p=urlsplit(self.path)
             if p.scheme or p.netloc or p.fragment:
                 raise ContractError("invalid request target")
             path=p.path
             s=self.server.store
             auth=self.server.auth
+            if not post and path in ("/","/app.js","/style.css"):
+                return self.static(path)
+            if post and path=="/v1/session/login":
+                if origin!=expected:raise Forbidden("login origin required")
+                body=fields(self.body(),("credential",))
+                auth.authenticate(body["credential"],"operator")
+                sid,csrf=self.server.sessions.create()
+                return self.send_json(200,{"csrf":csrf},COOKIE+"="+sid+"; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600")
+            if path=="/v1/session" and not post:
+                _,csrf=self.server.sessions.resolve(cookie)
+                return self.send_json(200,{"csrf":csrf})
+            if path=="/v1/session/logout" and post:
+                self.actor("operator")
+                sid,_=self.server.sessions.resolve(cookie)
+                self.server.sessions.revoke(sid)
+                return self.send_json(200,{"ok":True},COOKIE+"=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
             if not post and path=="/healthz":
                 return self.send_json(200,{"alive":True})
             if post and path=="/v1/workers/enroll":
+                if cookie or origin:raise Forbidden("enrollment requires worker client")
                 body=fields(self.body(),("inventory","boot"))
                 return self.send_json(201,auth.enroll(self.bearer(),body["inventory"],body["boot"]))
             if path.startswith("/v1/workers/me/") or path.startswith("/v1/attempts/"):
