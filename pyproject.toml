@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=75,<81"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "aethergrid"
+version = "0.1.0"
+description = "Owner-authorized local CPU computation"
+requires-python = ">=3.11,<3.13"
+dependencies = []
+[project.scripts]
+aethergrid = "aethergrid.cli:main"
+[project.optional-dependencies]
+test = ["pytest==8.3.5"]
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]

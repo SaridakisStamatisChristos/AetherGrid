@@ -1,0 +1,2 @@
+# AetherGrid engineering instructions
+Implement A–F before G–L. Maintain evidence per gate, never claim exactly-once computation. Coordinator owns state and fenced result publication. Workers run only approved local profiles, never arbitrary shell or submitted executable code. CPU-only must work. No silent enrollment, discovery or deployment. Real TLS, explicit identity, actual subprocesses and independent oracles required. Do not merge unverified changes. Do not change siblings. See docs/evidence.md for current scope.

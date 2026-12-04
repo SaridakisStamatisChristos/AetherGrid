@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "name": "integration-pi-shard",
+  "profile": {
+    "id": "monte_carlo_pi",
+    "version": "1"
+  },
+  "parameters": {
+    "seed": 42,
+    "start": 0,
+    "count": 100000
+  },
+  "resources": {
+    "cpu_slots": 1,
+    "memory_mib": 128,
+    "scratch_mib": 64
+  },
+  "requirements": {
+    "os": [],
+    "arch": [
+      "x86_64",
+      "aarch64"
+    ],
+    "tags": []
+  },
+  "inputs": [],
+  "outputs": [
+    {
+      "name": "result.json",
+      "max_bytes": 4096
+    }
+  ],
+  "priority": 0,
+  "timeout_ms": 60000,
+  "max_attempts": 3,
+  "retry_policy": "pure",
+  "dependencies": []
+}
