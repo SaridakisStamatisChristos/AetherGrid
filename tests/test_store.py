@@ -136,3 +136,40 @@ def test_cancel_after_expired_attempt_is_not_confirmed(setup):
     s.reap()
     s.cancel(j)
     assert s.get(j)["termination_confirmed"]==0
+
+def test_atomic_workflow_and_diamond(setup):
+    s,w,_=setup
+    def node(n,after): return {"name":n,"spec":job(name=n),"after":after}
+    with pytest.raises(ContractError):
+        s.workflow([node("a",["b"]),node("b",["a"])],"cycle")
+    assert s.list_jobs()==[]
+    nodes=[node("d",["b","c"]),node("c",["a"]),node("b",["a"]),node("a",[])]
+    wf=s.workflow(nodes,"diamond")
+    assert s.workflow(nodes,"diamond")==wf
+    for label in ("a","b","c","d"):
+        a=s.claim(w)
+        assert a["job"]==wf["jobs"][label]
+        s.start(w,a["attempt"],1)
+        m=s.stage(w,a["attempt"],1,"result.json",b"{}")
+        s.complete(w,a["attempt"],1,m)
+    assert all(x["state"]=="SUCCEEDED" for x in s.list_jobs())
+    assert s.claim(w) is None
+
+def test_worker_controls(setup):
+    s,w,_=setup
+    j=s.submit(job(),"x")
+    assert s.worker_control(w,"drain")=="DRAIN"
+    assert s.claim(w) is None
+    s.worker_control(w,"resume")
+    a=s.claim(w)
+    s.worker_control(w,"revoke")
+    assert s.claim(w) is None
+    with pytest.raises(Conflict): s.start(w,a["attempt"],1)
+    assert s.get(j)["state"]=="RETRY_WAIT"
+
+def test_priority_and_incompatible(setup):
+    s,w,_=setup
+    s.submit(job(requirements={"os":["windows"],"arch":[],"tags":[]},priority=100),"incompatible")
+    s.submit(job(priority=-10),"low")
+    j=s.submit(job(priority=20),"high")
+    assert s.claim(w)["job"]==j

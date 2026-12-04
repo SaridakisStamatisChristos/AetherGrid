@@ -49,6 +49,8 @@ CREATE INDEX IF NOT EXISTS attempt_deadlines ON attempts(state,deadline);
 CREATE TABLE IF NOT EXISTS idempotency(key TEXT PRIMARY KEY, hash TEXT NOT NULL, job TEXT NOT NULL REFERENCES jobs(id));
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, entity TEXT NOT NULL, details TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS workflows(id TEXT PRIMARY KEY,hash TEXT NOT NULL,plan TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS workflow_keys(key TEXT PRIMARY KEY,id TEXT NOT NULL REFERENCES workflows(id));
 CREATE TABLE IF NOT EXISTS blobs(digest TEXT PRIMARY KEY,size INTEGER NOT NULL CHECK(size>=0));
 CREATE TABLE IF NOT EXISTS staged(attempt TEXT REFERENCES attempts(id), name TEXT NOT NULL,digest TEXT REFERENCES blobs(digest),size INTEGER NOT NULL,PRIMARY KEY(attempt,name));
 CREATE TABLE IF NOT EXISTS refs(job TEXT REFERENCES jobs(id),name TEXT NOT NULL,digest TEXT REFERENCES blobs(digest),size INTEGER NOT NULL,PRIMARY KEY(job,name));
@@ -157,6 +159,95 @@ class Store:
             c.execute("INSERT INTO idempotency VALUES(?,?,?)",(key,h,j))
             return j
 
+    def workflow(self, nodes, key):
+        """Atomic graph submission. Local node names refer to each other."""
+        name(key)
+        if type(nodes) is not list or not 1<=len(nodes)<=256:
+            raise ContractError("invalid workflow size")
+        by_name={}
+        for node in nodes:
+            if type(node) is not dict or set(node)!={"name","spec","after"}:
+                raise ContractError("invalid workflow node")
+            label=name(node["name"])
+            if label in by_name:
+                raise ContractError("duplicate node")
+            spec=validate_job(node["spec"])
+            if spec["dependencies"]:
+                raise ContractError("use workflow after edges")
+            after=strings(node["after"])
+            by_name[label]=(spec,after)
+        pending=set(by_name)
+        order=[]
+        while pending:
+            ready=sorted(n for n in pending if set(by_name[n][1]).issubset(order))
+            if not ready:
+                raise ContractError("cycle or missing dependency")
+            order.extend(ready)
+            pending.difference_update(ready)
+        h=digest(nodes)
+        with self.tx() as c:
+            old=c.execute("SELECT workflows.* FROM workflow_keys JOIN workflows ON workflows.id=workflow_keys.id WHERE key=?",(key,)).fetchone()
+            if old:
+                if old["hash"]!=h:
+                    raise Conflict("workflow idempotency conflict")
+                return {"id":old["id"],"jobs":decoded(old["plan"])}
+            ids={label:uid() for label in order}
+            for label in order:
+                spec,after=by_name[label]
+                self._insert(c,validate_job({**spec,"dependencies":[ids[n] for n in after]}),ids[label])
+            wid=uid()
+            c.execute("INSERT INTO workflows VALUES(?,?,?)",(wid,h,canonical(ids).decode()))
+            c.execute("INSERT INTO workflow_keys VALUES(?,?)",(key,wid))
+            self.event(c,"WORKFLOW",wid,{"jobs":ids})
+            return {"id":wid,"jobs":ids}
+
+    def list_jobs(self,after=0,limit=100):
+        integer(after,0,2**63-1)
+        integer(limit,1,200)
+        with self.connection() as c:
+            return [dict(row) for row in c.execute("SELECT id,seq,state,generation,reason,termination_confirmed,json_extract(spec,'$.name') AS name FROM jobs WHERE seq>? ORDER BY seq LIMIT ?",(after,limit))]
+
+    def list_workers(self):
+        with self.connection() as c:
+            result=[]
+            for row in c.execute("SELECT * FROM workers ORDER BY id LIMIT 256"):
+                out=dict(row)
+                out["inventory"]=decoded(out["inventory"])
+                out["heartbeat_age_ms"]=max(0,self.clock()-out.pop("heartbeat"))
+                out["fresh"]=out["heartbeat_age_ms"]<self.freshness_ms and out["status"] in ("ACTIVE","DRAIN")
+                out["reserved"]=dict(zip(RESOURCES,c.execute("SELECT COALESCE(SUM(cpu_slots),0),COALESCE(SUM(memory_mib),0),COALESCE(SUM(scratch_mib),0) FROM reservations WHERE worker=?",(row["id"],)).fetchone()))
+                result.append(out)
+            return result
+
+    def events(self,after=0,limit=100):
+        integer(after,0,2**63-1); integer(limit,1,200)
+        with self.connection() as c:
+            return [{**dict(row),"details":decoded(row["details"])} for row in c.execute("SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?",(after,limit))]
+
+    def worker_control(self,w,action):
+        with self.tx() as c:
+            row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()
+            if not row:
+                raise KeyError(w)
+            current=row["status"]
+            if current=="REVOKED":
+                raise Conflict("worker revoked")
+            if action=="drain" and current=="ACTIVE":
+                target="DRAIN"
+            elif action=="resume" and current=="DRAIN":
+                if self.clock()-row["heartbeat"]>=self.freshness_ms:
+                    raise Conflict("worker heartbeat stale")
+                target="ACTIVE"
+            elif action=="revoke":
+                target="REVOKED"
+                for a in c.execute("SELECT * FROM attempts WHERE worker=? AND state IN ('OFFERED','STARTED','CANCEL_REQUESTED')",(w,)).fetchall():
+                    self._expire(c,a,"WORKER_REVOKED")
+            else:
+                raise Conflict("invalid worker transition")
+            c.execute("UPDATE workers SET status=? WHERE id=?",(target,w))
+            self.event(c,"WORKER_CONTROL",w,{"status":target})
+            return target
+
     def _propagate(self,c):
         # Dependencies form a DAG because submit references existing jobs only.
         while True:
@@ -246,8 +337,7 @@ class Store:
             sums=c.execute("SELECT COALESCE(SUM(cpu_slots),0),COALESCE(SUM(memory_mib),0),COALESCE(SUM(scratch_mib),0) FROM reservations WHERE worker=?",(w,)).fetchone()
             reserved=dict(zip(RESOURCES,sums))
             # Bounded deterministic candidate window. Priority aging uses durable wall time.
-            jobs=c.execute("SELECT * FROM jobs WHERE state='QUEUED' OR (state='RETRY_WAIT' AND retry_ms<=?) ORDER BY seq LIMIT 512",(self.wall(),)).fetchall()
-            jobs=sorted(jobs,key=lambda j:(-(decoded(j["spec"])["priority"]+min(200,max(0,(self.wall()-j["queued_ms"])//1000))),j["seq"],j["id"]))
+            jobs=c.execute("SELECT * FROM jobs WHERE state='QUEUED' OR (state='RETRY_WAIT' AND retry_ms<=?) ORDER BY (json_extract(spec,'$.priority')+MIN(200,MAX(0,(?-queued_ms)/1000))) DESC,seq,id LIMIT 512",(self.wall(),self.wall())).fetchall()
             for j in jobs:
                 spec=decoded(j["spec"])
                 if not self._feasible(spec,i,reserved):
