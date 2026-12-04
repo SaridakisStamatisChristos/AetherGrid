@@ -110,6 +110,9 @@ class Store:
                 import fcntl
                 fcntl.flock(self.lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
             with self.connection() as c:
+                if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").fetchone():
+                    versions=[r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")]
+                    if not versions or versions!=list(range(1,versions[-1]+1)) or versions[-1]>4:raise ContractError("unsupported schema version; restore a compatible backup")
                 c.execute("PRAGMA journal_mode=WAL")
                 c.executescript("BEGIN IMMEDIATE;"+SCHEMA+"COMMIT;")
             with self.tx() as c:
@@ -123,6 +126,8 @@ class Store:
                 c.execute("UPDATE workers SET status='QUARANTINED' WHERE status IN ('ACTIVE','DRAIN')")
                 if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pair_tokens'").fetchone():
                     c.execute("DELETE FROM pair_tokens")
+            self.integrity_fault=False
+            self.startup_integrity=self.scrub()
         except BaseException:
             self.lock.close()
             raise
@@ -343,6 +348,7 @@ class Store:
         paused=self.metrics()["paused"]
         if row["state"]=="BLOCKED":reason="DEPENDENCY"
         elif row["state"]=="RETRY_WAIT":reason="RETRY_BACKOFF"
+        elif self.integrity_fault and row["state"]=="QUEUED":reason="INTEGRITY_FAILURE"
         elif paused and row["state"]=="QUEUED":reason="PAUSED"
         elif row["state"]!="QUEUED":reason=None
         elif any(w["eligible_snapshot"] for w in result):reason="ELIGIBLE_OR_BOUNDED_HOLD"
@@ -548,6 +554,7 @@ class Store:
 
     def claim(self,w,*,boot=None):
         with self.tx() as c:
+            if self.integrity_fault:return None
             self._reap(c)
             row=c.execute("SELECT * FROM workers WHERE id=?",(w,)).fetchone()
             if boot is not None:
@@ -744,6 +751,7 @@ class Store:
         for row in refs:
             try: verify(self.root,row["digest"],row["size"])
             except (OSError,ContractError): failures.append(row["digest"])
+        self.integrity_fault=bool(failures)
         return {"checked":len(refs),"failures":failures,"ready":not failures}
 
     def record_log(self,w,a,g,text,*,boot=None):

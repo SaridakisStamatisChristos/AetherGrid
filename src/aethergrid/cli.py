@@ -75,6 +75,8 @@ def main():
     run=worker.add_parser("run")
     run.add_argument("--config",default="worker-data/worker.json")
     run.add_argument("--once",action="store_true")
+    p=worker.add_parser("inspect-journal");p.add_argument("--config",default="worker-data/worker.json")
+    p=worker.add_parser("recover-local");p.add_argument("--config",default="worker-data/worker.json");p.add_argument("--confirm-terminated",action="store_true",required=True)
     for action in ("drain","resume","revoke","quarantine","reconcile"):
         p=worker.add_parser(action);net(p);p.add_argument("worker_id")
         if action=="reconcile":p.add_argument("--confirm-terminated",action="store_true",required=True)
@@ -175,6 +177,10 @@ def main():
             response=c.call("/v1/workers/enroll",{"inventory":inventory(root,**caps),"boot":boot})
             private_write(Path(args.config),canonical({"host":url.hostname,"port":url.port or 443,"ca":ca,"pin":args.fingerprint,"credential":response["credential"],"boot":boot,"worker":response["worker"],"caps":caps}))
             print_json({"worker":response["worker"]})
+        elif args.cmd=="worker" and args.action in ("inspect-journal","recover-local"):
+            from .journal import inspect,recover
+            root=Path(args.config).resolve().parent
+            print_json(inspect(root) if args.action=="inspect-journal" else recover(root,args.confirm_terminated))
         elif args.cmd=="worker" and args.action=="run":
             from .worker import run_worker
             import signal

@@ -1,0 +1,44 @@
+"""Conservative local journal reconciliation, never signal an arbitrary PID."""
+import json,os,uuid
+from pathlib import Path
+import psutil
+from .domain import canonical,ContractError
+from .private_files import write_private,require_private
+from .local_lock import LocalLock
+
+def record_child(path,pid,attempt,generation,boot):
+    record={"attempt":attempt,"generation":generation,"boot":boot,"pid":pid,"created":None}
+    try:record["created"]=psutil.Process(pid).create_time()
+    except (psutil.NoSuchProcess,psutil.AccessDenied):pass
+    tmp=path.with_name(".journal-"+uuid.uuid4().hex)
+    try:
+        write_private(tmp,canonical(record))
+        os.replace(tmp,path)
+    finally:
+        if tmp.exists():tmp.unlink()
+
+def inspect(root):
+    p=Path(root)/"active-attempt.json"
+    if not p.exists():return {"journal":False,"child":"not-recorded"}
+    require_private(p)
+    record=json.loads(p.read_bytes())
+    pid=record.get("pid");birth=record.get("created")
+    state="unknown"
+    if type(pid) is int and pid>0 and type(birth) in (float,int):
+        try:
+            proc=psutil.Process(pid)
+            state="recorded-child-alive" if proc.create_time()==birth and proc.status()!=psutil.STATUS_ZOMBIE else "recorded-identity-absent"
+        except psutil.NoSuchProcess:state="recorded-identity-absent"
+        except psutil.AccessDenied:pass
+    return {"journal":True,"attempt":record["attempt"],"generation":record["generation"],"child":state,
+            "note":"Absence of the recorded child does not prove all descendants terminated."}
+
+def recover(root,confirmed):
+    root=Path(root)
+    if confirmed is not True:raise ContractError("explicit owned-tree termination confirmation required")
+    with LocalLock(root/"worker.lock"):
+        info=inspect(root)
+        if not info["journal"]:return {"cleared":False,"reason":"no journal"}
+        if info["child"]=="recorded-child-alive":raise ContractError("recorded child still alive; stop owned tree first")
+        (root/"active-attempt.json").unlink()
+        return {"cleared":True,"operator_attested_termination":True,"attempt":info["attempt"]}

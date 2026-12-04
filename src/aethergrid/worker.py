@@ -115,6 +115,8 @@ def work_loop(client,root,journal,boot,report,once,stop):
             try:
                 child=launch([sys.executable,"-I","-m","aethergrid.child",str(os.getpid())],cwd)
                 guard=Guard(child,deadline,cwd,spec["resources"])
+                from .journal import record_child
+                record_child(journal,child.pid,a,g,boot)
                 next_renew=time.monotonic()+min(1.0,grant["lease_ms"]/3000)
                 while child.poll() is None and not guard.reason and not stopping():
                     if time.monotonic()>=next_renew:
