@@ -262,7 +262,7 @@ Simplified lifecycle: DAG dependencies may block jobs; retry policy and generati
 | Capacity | 100 / 1,000 / 10,000 queue sizes, real 1 / 2 / 4-worker processes |
 | Assurance | Independent bounded reference model, transaction fault injection, real lost responses, process kill, coordinator restart, cross-worker authorization, cancellation races |
 
-Artifacts contain wheel/sdist, dependency notices and test reports. The owner approved the merge of the qualified implementation, not a separate release tag or distribution license.
+The Ubuntu Python 3.11 clean-installed package suite reported **311 passing tests**. Artifacts contain wheel/sdist, dependency notices and test reports. The owner approved the merge of the qualified implementation, not a separate release tag or distribution license.
 
 ## Repository layout
 
