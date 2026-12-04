@@ -36,24 +36,13 @@ def main():
                 enrollment=Client("127.0.0.1",server.server_port,pki/"ca.pem",pin,pair).call("/v1/workers/enroll",{"inventory":inventory(directory,**caps),"boot":boot})
                 private_write(directory/"worker.json",canonical({"host":"127.0.0.1","port":server.server_port,"ca":str(pki/"ca.pem"),"pin":pin,"credential":enrollment["credential"],"boot":boot,"worker":enrollment["worker"],"caps":caps}))
                 ps.append(subprocess.Popen([sys.executable,"-m","aethergrid.cli","worker","run","--config",str(directory/"worker.json")]))
+            from aethergrid.sdk import Grid
+            grid=Grid("127.0.0.1",server.server_port,pki/"ca.pem",pin,admin)
             start=time.monotonic()
-            ids=[op.call("/v1/jobs",job(profile="render_frames",parameters={"seed":42,"start":i,"count":12},resources={"cpu_slots":1,"memory_mib":256,"scratch_mib":64},outputs=[{"name":"frames.zip","max_bytes":1048576}]),key=f"render-{i}")["job"] for i in range(0,120,12)]
-            until=time.monotonic()+120
-            while time.monotonic()<until:
-                rows=[op.call("/v1/jobs/"+j) for j in ids]
-                if all(row["state"]=="SUCCEEDED" for row in rows):break
-                if any(row["state"] in ("FAILED","CANCELED") for row in rows):raise RuntimeError("render worker failed")
-                time.sleep(.2)
-            assert all(row["state"]=="SUCCEEDED" for row in rows)
-            assert len({row["attempts"][0]["worker"] for row in rows})==2
-            chunks=[]
-            for row in rows:
-                h=row["receipt"]["output"]["digest"]
-                data=base64.b64decode(op.call("/v1/artifacts/"+h)["base64"])
-                assert hashlib.sha256(data).hexdigest()==h
-                chunks.append(data)
-            report=assemble(chunks,42,out/"pi-convergence.mp4")
-            report.update({"mode":"two worker processes on one host","elapsed_s":time.monotonic()-start,"artifact_bytes":sum(map(len,chunks)),"jobs":ids})
+            report=grid.render({"seed":42,"frames":120,"fps":12,"width":1280,"height":720,"shard_size":12},"render-evidence",out/"pi-convergence.mp4",120)
+            assert len({receipt["worker"] for receipt in report["receipts"]})==2
+            assert len(report["jobs"])==10
+            report.update({"mode":"two worker processes on one host","elapsed_s":time.monotonic()-start})
             (out/"manifest.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
             from aethergrid.render import frame
             (out/"sample-frame.png").write_bytes(frame(42,60))

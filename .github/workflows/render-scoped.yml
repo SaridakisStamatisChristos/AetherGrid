@@ -4,6 +4,8 @@ on:
     branches: ['feature/**']
     paths:
       - 'src/aethergrid/render.py'
+      - 'src/aethergrid/sdk.py'
+      - 'src/aethergrid/cli.py'
       - 'src/aethergrid/profiles.py'
       - 'src/aethergrid/worker.py'
       - 'src/aethergrid/cas.py'

@@ -50,6 +50,14 @@ def test_actual_data_workflows(live,tmp_path):
         assert result["hits"]==expected
         assert Fraction(result["numerator"],result["denominator"])==Fraction(4*expected,123)
         assert op.call("/v1/experiments",{"seed":7,"count":123,"shard_size":31})==b
+        fixture=tmp_path/"adapter.bin";fixture.write_bytes(raw)
+        output=tmp_path/"adapter-output.bin"
+        import os
+        env={**os.environ,"AETHERGRID_TOKEN":admin}
+        from pathlib import Path
+        script=Path(__file__).resolve().parents[1]/"examples"/"adapter_file_transform.py"
+        subprocess.run([sys.executable,str(script),str(fixture),"--ca",str(tmp_path/"pki"/"ca.pem"),"--pin",op.pin,"--port",str(op.port),"--key","real-adapter","--out",str(output)],env=env,check=True,timeout=25)
+        assert output.read_bytes()==raw.upper()
     finally:
         if proc.poll() is None:proc.kill();proc.wait(timeout=10)
 

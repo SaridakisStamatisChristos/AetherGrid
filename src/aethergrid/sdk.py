@@ -13,7 +13,7 @@ class Grid:
     def import_file(self,path):
         with Path(path).open("rb") as file:
             h=hashlib.file_digest(file,"sha256").hexdigest()
-            size=file.tell();file.seek(0,2);size=file.tell();file.seek(0)
+            file.seek(0,2);size=file.tell();file.seek(0)
             return self.client.upload("/v1/inputs",file,None,h,size)
     def submit(self,spec,key):
         return self.client.call("/v1/jobs",validate_job(spec),key=name(key))["job"]
@@ -43,3 +43,28 @@ class Grid:
     def transform(self,path,operation,key):
         imported=self.import_file(path)
         return self.submit(job("file_transform",{"operation":operation},inputs=[{"name":"input.bin",**imported}]),key)
+
+    def render(self,spec,key,output,timeout=180):
+        from .domain import fields,integer
+        from .render import assemble,FRAMES,FPS,WIDTH,HEIGHT
+        fields(spec,("seed","frames","fps","width","height","shard_size"))
+        seed=integer(spec["seed"],0,2**64-1)
+        for k,expected in (("frames",FRAMES),("fps",FPS),("width",WIDTH),("height",HEIGHT)):
+            integer(spec[k],expected,expected)
+        size=integer(spec["shard_size"],1,12)
+        output=Path(output)
+        if output.exists():raise FileExistsError("output exists")
+        import shutil
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):raise RuntimeError("install FFmpeg and ffprobe locally")
+        nodes=[{"name":f"frame-{i:06d}","spec":job("render_frames",{"seed":seed,"start":i,"count":min(size,FRAMES-i)},resources={"cpu_slots":1,"memory_mib":256,"scratch_mib":64}),"after":[]} for i in range(0,FRAMES,size)]
+        wf=self.workflow(nodes,key)
+        end=time.monotonic()+timeout
+        chunks=[];receipts=[]
+        for label,j in sorted(wf["jobs"].items()):
+            row=self.wait(j,max(0,end-time.monotonic()))
+            if row["state"]!="SUCCEEDED":raise RuntimeError("render shard failed: "+j)
+            data=self.result(j)
+            chunks.append(data);receipts.append(row["receipt"])
+        report=assemble(chunks,seed,output)
+        report.update({"workflow":wf["id"],"jobs":wf["jobs"],"receipts":receipts,"artifact_bytes":sum(map(len,chunks))})
+        return report

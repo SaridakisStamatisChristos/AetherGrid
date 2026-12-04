@@ -89,6 +89,8 @@ def main():
     p=ex.add_parser("run");net(p);p.add_argument("spec");p.add_argument("--timeout",type=float,default=120);p.add_argument("--key",default=None);p.add_argument("--csv")
     p=ex.add_parser("status");net(p);p.add_argument("identity")
     p=ex.add_parser("list");net(p)
+    render=cmd.add_parser("render").add_subparsers(dest="action",required=True)
+    p=render.add_parser("run");net(p);p.add_argument("spec");p.add_argument("--key",required=True);p.add_argument("--out",required=True);p.add_argument("--timeout",type=float,default=180)
     bk=cmd.add_parser("backup").add_subparsers(dest="action",required=True)
     p=bk.add_parser("create");p.add_argument("--data-dir",required=True);p.add_argument("--out",required=True)
     p=bk.add_parser("verify");p.add_argument("source")
@@ -210,6 +212,10 @@ def main():
                             print_json(result);return 0 if result["state"]=="SUCCEEDED" else 3
                         time.sleep(.2)
                     raise TimeoutError("wait timed out")
+            elif args.cmd=="render":
+                from .sdk import Grid
+                grid=Grid.__new__(Grid);grid.client=c
+                print_json(grid.render(read(args.spec),args.key,args.out,args.timeout))
             elif args.cmd=="experiment":
                 if args.action=="list":print_json(c.call("/v1/experiments"));return 0
                 if args.action=="status":print_json(c.call("/v1/experiments/"+args.identity));return 0
